@@ -24,7 +24,7 @@ jobs:
         uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
         with:
           otp-version: "27"
-          gleam-version: "1.18.1"
+          gleam-version: "1.19.2"
           rebar3-version: "3.25.0"
 
       - name: Restore Gleam dependency cache
@@ -64,7 +64,7 @@ jobs:
         uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
         with:
           otp-version: "27"
-          gleam-version: "1.18.1"
+          gleam-version: "1.19.2"
           rebar3-version: "3.25.0"
 
       - name: Setup Node.js
