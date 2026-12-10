@@ -53,14 +53,14 @@ pub fn format(source: String) -> Result(String, String) {
   case has_expectations {
     True -> {
       use parsed <- result.try(
-        parser.parse_expects_file(source)
+        parser.parse_expects_tokens(tokens)
         |> result.map_error(fn(err) { "Parse error: " <> string.inspect(err) }),
       )
       Ok(format_expects_file(parsed))
     }
     False -> {
       use parsed <- result.try(
-        parser.parse_measurements_file(source)
+        parser.parse_measurements_tokens(tokens)
         |> result.map_error(fn(err) { "Parse error: " <> string.inspect(err) }),
       )
       Ok(format_measurements_file(parsed))
@@ -322,8 +322,12 @@ fn format_struct(s: Struct, indent: Int, context: FieldContext) -> String {
       )
       let inline = format_struct_inline(fields, context)
       let prefix_len = indent + 10
-      // Prefer inline when it fits within 80 columns
-      use <- bool.guard(string.length(inline) + prefix_len < 80, inline)
+      // Prefer inline when it fits within 80 columns. Same as
+      // `string.length(inline) + prefix_len < 80` without walking long strings.
+      use <- bool.guard(
+        string.slice(inline, 0, 79 - prefix_len) == inline,
+        inline,
+      )
       format_struct_multiline(s, indent + 2, context)
     }
   }
