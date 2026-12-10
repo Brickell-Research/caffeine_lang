@@ -6,7 +6,8 @@ import test_helpers
 
 const parens = cql_test_helpers.parens
 
-const parse_then_resolve_primitives = cql_test_helpers.parse_then_resolve_primitives
+const parse_then_resolve_primitives =
+  cql_test_helpers.parse_then_resolve_primitives
 
 const prim_word = cql_test_helpers.prim_word
 
