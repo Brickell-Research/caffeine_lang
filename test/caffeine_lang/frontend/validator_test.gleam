@@ -344,6 +344,7 @@ pub fn validate_measurements_file_test() {
 // * ❌ duplicate extendable reference in extends list
 // * ❌ Requires extendable in expects file (only Provides allowed)
 // * ❌ expectation provides field overshadows extendable provides field
+// * ❌ Escalates to on an unmeasured expectation
 pub fn validate_expects_file_test() {
   // Happy paths
   [
@@ -460,6 +461,11 @@ pub fn validate_expects_file_test() {
           extendable_name: "_defaults",
         ),
       ]),
+    ),
+    #(
+      "Escalates to on an unmeasured expectation",
+      parse_expects("expects_escalates_unmeasured"),
+      Error([validator.EscalatesWithoutMeasurement(item_name: "vendor_uptime")]),
     ),
   ]
   |> test_helpers.table_test_1(fn(file) {

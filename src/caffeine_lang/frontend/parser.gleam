@@ -407,6 +407,7 @@ fn parse_optional_expectation_type(
 ///        ...)?
 ///     Guarantees <pct>% (below <dur>)? over <dur> window
 ///       (as measured by "<measurement>" with: { <fields> })?
+///     (Escalates to "<target>" (, "<target>")*)?
 fn parse_expect_item(
   state: ParserState,
   leading_comments: List(Comment),
@@ -417,17 +418,42 @@ fn parse_expect_item(
   let #(body_comments, state) = consume_comments(state)
   use #(assumes, state) <- result.try(parse_optional_assumes(state))
   use #(guarantees, state) <- result.try(parse_guarantees(state))
+  use #(escalates, state) <- result.try(parse_optional_escalates(state))
   Ok(#(
     ast.ExpectItem(
       name:,
       extends:,
       assumes:,
       guarantees:,
+      escalates:,
       leading_comments:,
       body_comments:,
     ),
     state,
   ))
+}
+
+/// Comments before `Escalates` belong to it; if no `Escalates` follows, the
+/// state is left untouched so they stay with the next item.
+fn parse_optional_escalates(
+  state: ParserState,
+) -> Result(#(option.Option(ast.Escalates), ParserState), ParserError) {
+  let #(leading_comments, after_comments) = consume_comments(state)
+  case peek(after_comments) {
+    token.KeywordEscalates -> {
+      let state = advance(after_comments)
+      // `to` is matched contextually, not reserved, so `to` stays usable as a field name.
+      use state <- result.try(expect(state, token.Identifier("to"), "to"))
+      use #(first, state) <- result.try(parse_string_literal(state))
+      use #(targets, state) <- result.try(sep_by_comma(
+        state,
+        [first],
+        parse_string_literal,
+      ))
+      Ok(#(option.Some(ast.Escalates(targets:, leading_comments:)), state))
+    }
+    _ -> Ok(#(option.None, state))
+  }
 }
 
 fn parse_optional_assumes(

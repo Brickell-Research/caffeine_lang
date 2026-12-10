@@ -94,6 +94,7 @@ pub fn format_test() {
     #("percentage_types", "percentage_types"),
     // Unmeasured expectations
     #("unformatted_unmeasured_expects", "formatted_unmeasured_expects"),
+    #("unformatted_escalates_expects", "formatted_escalates_expects"),
     // 80-column boundary
     #("boundary_80_col", "boundary_80_col"),
     // Empty struct with trailing comment
@@ -138,6 +139,7 @@ pub fn format_idempotent_test() {
     "record_type_measurement",
     "percentage_types",
     "unformatted_unmeasured_expects",
+    "unformatted_escalates_expects",
     "boundary_80_col",
     "empty_struct_trailing_comment",
   ]

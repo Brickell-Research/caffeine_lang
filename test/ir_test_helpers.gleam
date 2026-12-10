@@ -139,6 +139,7 @@ fn make_test_slo_fields(
     depends_on: option.None,
     description: option.None,
     below_ms: option.None,
+    escalates_to: [],
     expectation_type: option.None,
   )
 }
@@ -186,6 +187,7 @@ pub fn make_typed_ir_with_deps(
       depends_on: depends_on,
       description: option.None,
       below_ms: below_ms,
+      escalates_to: [],
       expectation_type: expectation_type,
     ),
     vendor: option.Some(vendor.Datadog),
@@ -210,6 +212,7 @@ fn make_test_slo_fields_with_deps(
     depends_on: depends_on,
     description: option.None,
     below_ms: option.None,
+    escalates_to: [],
     expectation_type: option.None,
   )
 }

@@ -1,5 +1,6 @@
 import caffeine_lang/analysis/vendor
 import caffeine_lang/compiler.{type CompilationOutput}
+import caffeine_lang/errors
 import caffeine_lang/source_file.{
   type ExpectationSource, type SourceFile, type VendorMeasurementSource,
   SourceFile, VendorMeasurementSource,
@@ -59,6 +60,7 @@ fn read_vendor_measurement(
 // * ✅ happy path - single
 // * ✅ happy path - multiple (3 SLOs across 2 teams)
 // * ✅ happy path - type alias (E2E test with type alias in Requires)
+// * ✅ happy path - escalates (burn rate monitors per SLO timeframe)
 pub fn compile_test() {
   [
     // happy path - none
@@ -96,6 +98,15 @@ pub fn compile_test() {
         corpus_path("happy_path_type_alias_expectations"),
       ),
       Ok(read_corpus("happy_path_type_alias_output.tf")),
+    ),
+    // happy path - escalates (burn rate monitors per SLO timeframe)
+    #(
+      "happy path - escalates (burn rate monitors per SLO timeframe)",
+      #(
+        corpus_path("happy_path_single_measurements.caffeine"),
+        corpus_path("happy_path_escalates_expectations"),
+      ),
+      Ok(read_corpus("happy_path_escalates_output.tf")),
     ),
   ]
   |> test_helpers.table_test_1(fn(input) {
@@ -452,6 +463,29 @@ pub fn compile_from_strings_warns_on_at_prefixed_attrs_test() {
     output.warnings
     |> list.any(fn(w) { string.contains(w, "@type") })
   has_at_warning |> should.be_true()
+}
+
+pub fn compile_from_strings_escalates_rejects_low_target_test() {
+  let assert Ok(measurements_src) =
+    simplifile.read(corpus_path("happy_path_single_measurements.caffeine"))
+  let expectations_src =
+    "\"checkout\":
+  Guarantees 93% over 30d window as measured by \"api_availability\" with: {
+    env: \"production\",
+    status: true
+  }
+  Escalates to \"@slack-payments-oncall\""
+
+  let assert Error(err) =
+    compiler.compile_from_strings(
+      measurements_src,
+      expectations_src,
+      "acme/payments/slos.caffeine",
+      vendor: "datadog",
+    )
+  errors.to_message(err)
+  |> string.contains("requires a target of at least 93.06% for a 30d window")
+  |> should.be_true()
 }
 
 // ==== compile_from_strings (dependency graph) ====

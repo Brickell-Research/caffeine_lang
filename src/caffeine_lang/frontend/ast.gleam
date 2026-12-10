@@ -153,9 +153,10 @@ pub type ExpectationType {
 /// A single expectation item. Each item stands alone (no enclosing
 /// `Expectations measured by "X"` group).
 ///
-/// An expectation has an optional `Assumes:` section listing dependencies and
+/// An expectation has an optional `Assumes:` section listing dependencies,
 /// a required `Guarantees ...` clause carrying threshold, window, optional
-/// latency, and an optional `as measured by ... with: {...}` reference.
+/// latency, and an optional `as measured by ... with: {...}` reference, and
+/// an optional trailing `Escalates to ...` clause.
 /// `body_comments` are the comments between the header line and the first
 /// `Assumes`/`Guarantees` clause.
 pub type ExpectItem {
@@ -164,9 +165,16 @@ pub type ExpectItem {
     extends: List(String),
     assumes: Option(Assumes),
     guarantees: Guarantees,
+    escalates: Option(Escalates),
     leading_comments: List(Comment),
     body_comments: List(Comment),
   )
+}
+
+/// The `Escalates to "<target>", ...` clause. Targets are notification
+/// handles (e.g. `@slack-team`) that burn rate alerts notify.
+pub type Escalates {
+  Escalates(targets: List(String), leading_comments: List(Comment))
 }
 
 /// The `Assumes:` section of an expectation. Holds dependency lines.
