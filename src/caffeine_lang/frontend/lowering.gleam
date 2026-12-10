@@ -411,13 +411,13 @@ fn resolve_refinement(
 /// Converts a struct's literal-valued fields to an inputs dict.
 fn struct_to_inputs(s: Struct) -> Dict(String, value.Value) {
   s.fields
-  |> list.filter_map(fn(field) {
+  |> list.fold(dict.new(), fn(acc, field) {
     case field.value {
-      ast.LiteralValue(lit) -> Ok(#(field.name, literal_to_value(lit)))
-      ast.TypeValue(_) -> Error(Nil)
+      ast.LiteralValue(lit) ->
+        dict.insert(acc, field.name, literal_to_value(lit))
+      ast.TypeValue(_) -> acc
     }
   })
-  |> dict.from_list
 }
 
 /// Converts a literal AST value to a typed Value.
@@ -455,7 +455,10 @@ pub fn literal_to_value(lit: Literal) -> value.Value {
 /// Transforms template variables from $var->attr$ to $$var->attr$$ format.
 /// Also handles $var->attr.not$ to $$var->attr:not$$ format.
 fn transform_template_vars(s: String) -> String {
-  transform_template_vars_loop(s, [])
+  case string.contains(s, "$") {
+    True -> transform_template_vars_loop(s, [])
+    False -> s
+  }
 }
 
 fn transform_template_vars_loop(

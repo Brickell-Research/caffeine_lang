@@ -1,6 +1,7 @@
 import caffeine_lang/errors.{type CompilationError}
 import caffeine_lang/types.{type AcceptedTypes}
 import caffeine_lang/value.{type Value}
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/list
 import gleam/option
@@ -37,6 +38,51 @@ pub fn inputs_validator(
   inputs inputs: Dict(String, Value),
   missing_inputs_ok missing_inputs_ok: Bool,
 ) -> Result(Nil, String) {
+  let has_extra_keys =
+    dict.fold(inputs, False, fn(acc, key, _) {
+      acc || !dict.has_key(params, key)
+    })
+  let has_missing_required_keys =
+    !missing_inputs_ok
+    && dict.fold(params, False, fn(acc, key, typ) {
+      acc
+      || { !types.is_optional_or_defaulted(typ) && !dict.has_key(inputs, key) }
+    })
+  use _ <- result.try(case has_extra_keys || has_missing_required_keys {
+    False -> Ok(Nil)
+    True -> validate_input_keys(params, inputs, missing_inputs_ok)
+  })
+
+  let type_validation_errors =
+    inputs
+    |> dict.to_list
+    |> list.fold([], fn(acc, pair) {
+      let #(key, value) = pair
+      // only validate types for keys that exist in params (extra keys handled above)
+      case params |> dict.get(key) {
+        Error(Nil) -> acc
+        Ok(expected_type) ->
+          case validate_value_type(value, expected_type, key) {
+            Ok(_) -> acc
+            Error(errs) -> [errs, ..acc]
+          }
+      }
+    })
+    |> list.reverse
+    |> list.map(errors.to_message)
+    |> string.join(", ")
+
+  case type_validation_errors {
+    "" -> Ok(Nil)
+    _ -> Error(type_validation_errors)
+  }
+}
+
+fn validate_input_keys(
+  params: Dict(String, AcceptedTypes),
+  inputs: Dict(String, Value),
+  missing_inputs_ok: Bool,
+) -> Result(Nil, String) {
   // Filter out optional and defaulted params - they're not required
   let required_params =
     params
@@ -55,56 +101,29 @@ pub fn inputs_validator(
 
   // see if we have the same inputs and params. Extra keys are always rejected;
   // missing keys only rejected when missing_inputs_ok is False
-  use _ <- result.try(
-    case missing_required_keys, keys_only_in_inputs, missing_inputs_ok {
-      [], [], _ -> Ok(Nil)
-      _, [], True -> Ok(Nil)
-      _, [], False ->
-        Error(
-          "Missing keys in input: "
-          <> { missing_required_keys |> string.join(", ") },
-        )
-      [], _, _ ->
-        Error(
-          "Extra keys in input: "
-          <> { keys_only_in_inputs |> string.join(", ") },
-        )
-      _, _, True ->
-        Error(
-          "Extra keys in input: "
-          <> { keys_only_in_inputs |> string.join(", ") },
-        )
-      _, _, False ->
-        Error(
-          "Extra keys in input: "
-          <> { keys_only_in_inputs |> string.join(", ") }
-          <> " and missing keys in input: "
-          <> { missing_required_keys |> string.join(", ") },
-        )
-    },
-  )
-
-  let type_validation_errors =
-    inputs
-    |> dict.to_list
-    |> list.filter_map(fn(pair) {
-      let #(key, value) = pair
-      // only validate types for keys that exist in params (extra keys handled above)
-      case params |> dict.get(key) {
-        Error(Nil) -> Error(Nil)
-        Ok(expected_type) ->
-          case validate_value_type(value, expected_type, key) {
-            Ok(_) -> Error(Nil)
-            Error(errs) -> Ok(errs)
-          }
-      }
-    })
-    |> list.map(errors.to_message)
-    |> string.join(", ")
-
-  case type_validation_errors {
-    "" -> Ok(Nil)
-    _ -> Error(type_validation_errors)
+  case missing_required_keys, keys_only_in_inputs, missing_inputs_ok {
+    [], [], _ -> Ok(Nil)
+    _, [], True -> Ok(Nil)
+    _, [], False ->
+      Error(
+        "Missing keys in input: "
+        <> { missing_required_keys |> string.join(", ") },
+      )
+    [], _, _ ->
+      Error(
+        "Extra keys in input: " <> { keys_only_in_inputs |> string.join(", ") },
+      )
+    _, _, True ->
+      Error(
+        "Extra keys in input: " <> { keys_only_in_inputs |> string.join(", ") },
+      )
+    _, _, False ->
+      Error(
+        "Extra keys in input: "
+        <> { keys_only_in_inputs |> string.join(", ") }
+        <> " and missing keys in input: "
+        <> { missing_required_keys |> string.join(", ") },
+      )
   }
 }
 
@@ -215,6 +234,11 @@ pub fn check_collection_key_overshadowing(
   against referrer_collection: Dict(String, b),
   with error_msg: String,
 ) -> Result(Nil, String) {
+  let overlaps =
+    dict.fold(referrer_collection, False, fn(acc, key, _) {
+      acc || dict.has_key(reference_collection, key)
+    })
+  use <- bool.guard(when: !overlaps, return: Ok(Nil))
   let reference_names = reference_collection |> dict.keys |> set.from_list
   let referrer_names = referrer_collection |> dict.keys |> set.from_list
   let overshadowing_params = {

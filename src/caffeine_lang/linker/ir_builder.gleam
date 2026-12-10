@@ -223,13 +223,14 @@ fn build_provided_value_tuples(
 ) -> List(helpers.ValueTuple) {
   merged_inputs
   |> dict.to_list
-  |> list.filter_map(fn(pair) {
+  |> list.fold([], fn(acc, pair) {
     let #(label, val) = pair
     case dict.get(params, label) {
-      Ok(typ) -> Ok(helpers.ValueTuple(label:, typ:, value: val))
-      Error(Nil) -> Error(Nil)
+      Ok(typ) -> [helpers.ValueTuple(label:, typ:, value: val), ..acc]
+      Error(Nil) -> acc
     }
   })
+  |> list.reverse
 }
 
 /// Build value tuples for Optional/Defaulted params that weren't provided.
@@ -240,17 +241,16 @@ fn build_unprovided_optional_value_tuples(
 ) -> List(helpers.ValueTuple) {
   params
   |> dict.to_list
-  |> list.filter_map(fn(param) {
+  |> list.fold([], fn(acc, param) {
     let #(label, typ) = param
-    use <- bool.guard(
-      when: dict.has_key(merged_inputs, label),
-      return: Error(Nil),
-    )
-    case types.is_optional_or_defaulted(typ) {
-      True -> Ok(helpers.ValueTuple(label:, typ:, value: value.NilValue))
-      False -> Error(Nil)
+    case
+      !dict.has_key(merged_inputs, label) && types.is_optional_or_defaulted(typ)
+    {
+      True -> [helpers.ValueTuple(label:, typ:, value: value.NilValue), ..acc]
+      False -> acc
     }
   })
+  |> list.reverse
 }
 
 /// Extract misc metadata from value tuples.
@@ -262,18 +262,17 @@ fn extract_misc_metadata(
   reserved_labels: Set(String),
 ) -> dict.Dict(String, List(String)) {
   value_tuples
-  |> list.filter_map(fn(value_tuple) {
+  |> list.fold(dict.new(), fn(acc, value_tuple) {
     use <- bool.guard(
       when: set.contains(reserved_labels, value_tuple.label),
-      return: Error(Nil),
+      return: acc,
     )
     case resolve_values_for_tag(value_tuple.typ, value_tuple.value) {
-      Ok([]) -> Error(Nil)
-      Ok(values) -> Ok(#(value_tuple.label, values))
-      Error(_) -> Error(Nil)
+      Ok([]) -> acc
+      Ok(values) -> dict.insert(acc, value_tuple.label, values)
+      Error(_) -> acc
     }
   })
-  |> dict.from_list
 }
 
 /// Resolves a value tuple to a list of strings for use as tags.

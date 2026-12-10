@@ -75,9 +75,7 @@ pub const default_window_in_days = 30
 pub fn index_value_tuples(
   values: List(ValueTuple),
 ) -> dict.Dict(String, ValueTuple) {
-  values
-  |> list.map(fn(vt) { #(vt.label, vt) })
-  |> dict.from_list
+  list.fold(values, dict.new(), fn(acc, vt) { dict.insert(acc, vt.label, vt) })
 }
 
 /// Extract a value from an indexed Dict of ValueTuples by label.
