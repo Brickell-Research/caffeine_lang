@@ -42,6 +42,14 @@ pub fn parse_measurements_file(
     tokenizer.tokenize(source)
     |> result.map_error(fn(e) { [parser_error.TokenizerError(e)] }),
   )
+  parse_measurements_tokens(tokens)
+}
+
+/// Like `parse_measurements_file`, for source that is already tokenized.
+@internal
+pub fn parse_measurements_tokens(
+  tokens: List(PositionedToken),
+) -> Result(MeasurementsFile(Parsed), List(ParserError)) {
   let filtered = filter_whitespace(tokens)
   let state = init_state(filtered)
   let #(pending, state) = consume_comments(state)
@@ -76,6 +84,14 @@ pub fn parse_expects_file(
     tokenizer.tokenize(source)
     |> result.map_error(fn(e) { [parser_error.TokenizerError(e)] }),
   )
+  parse_expects_tokens(tokens)
+}
+
+/// Like `parse_expects_file`, for source that is already tokenized.
+@internal
+pub fn parse_expects_tokens(
+  tokens: List(PositionedToken),
+) -> Result(ExpectsFile(Parsed), List(ParserError)) {
   let filtered = filter_whitespace(tokens)
   let state = init_state(filtered)
   let #(pending, state) = consume_comments(state)
@@ -205,13 +221,13 @@ fn parse_type_aliases_loop(
       // Check if this is a type alias by peeking ahead for (Type)
       case is_type_alias(state) {
         True -> {
-          use #(type_alias, state) <- result.try(parse_type_alias(
-            state,
-            name,
-            pending,
-          ))
-          let #(next_pending, state) = consume_comments(state)
-          parse_type_aliases_loop(state, [type_alias, ..acc], next_pending)
+          case parse_type_alias(state, name, pending) {
+            Ok(#(type_alias, state)) -> {
+              let #(next_pending, state) = consume_comments(state)
+              parse_type_aliases_loop(state, [type_alias, ..acc], next_pending)
+            }
+            Error(e) -> Error(e)
+          }
         }
         False -> Ok(#(list.reverse(acc), pending, state))
       }
@@ -292,13 +308,13 @@ fn parse_extendables_loop(
 ) -> Result(#(List(Extendable), List(Comment), ParserState), ParserError) {
   case peek(state) {
     token.Identifier(name) -> {
-      use #(extendable, state) <- result.try(parse_extendable(
-        state,
-        name,
-        pending,
-      ))
-      let #(next_pending, state) = consume_comments(state)
-      parse_extendables_loop(state, [extendable, ..acc], next_pending)
+      case parse_extendable(state, name, pending) {
+        Ok(#(extendable, state)) -> {
+          let #(next_pending, state) = consume_comments(state)
+          parse_extendables_loop(state, [extendable, ..acc], next_pending)
+        }
+        Error(e) -> Error(e)
+      }
     }
     _ -> Ok(#(list.reverse(acc), pending, state))
   }
@@ -480,9 +496,13 @@ fn parse_dependency_lines(
 ) -> Result(#(List(ast.Dependency), List(Comment), ParserState), ParserError) {
   case peek(state) {
     token.KeywordHard | token.KeywordSoft -> {
-      use #(dep, state) <- result.try(parse_dependency_line(state, leading))
-      let #(next_pending, state) = consume_comments(state)
-      parse_dependency_lines(state, next_pending, [dep, ..acc])
+      case parse_dependency_line(state, leading) {
+        Ok(#(dep, state)) -> {
+          let #(next_pending, state) = consume_comments(state)
+          parse_dependency_lines(state, next_pending, [dep, ..acc])
+        }
+        Error(e) -> Error(e)
+      }
     }
     _ -> Ok(#(list.reverse(acc), leading, state))
   }
@@ -769,8 +789,10 @@ fn sep_by_comma(
   case peek(state) {
     token.SymbolComma -> {
       let state = advance(state)
-      use #(item, state) <- result.try(parse_one(state))
-      sep_by_comma(state, [item, ..acc], parse_one)
+      case parse_one(state) {
+        Ok(#(item, state)) -> sep_by_comma(state, [item, ..acc], parse_one)
+        Error(e) -> Error(e)
+      }
     }
     _ -> Ok(#(list.reverse(acc), state))
   }
@@ -859,13 +881,18 @@ fn parse_fields_loop(
       case peek(state) {
         token.SymbolRightBrace -> Ok(#(list.reverse(acc), next_pending, state))
         _ -> {
-          use #(field, state) <- result.try(parse_field(
-            state,
-            next_pending,
-            parse_value,
-          ))
-          let #(next_pending, state) = consume_comments(state)
-          parse_fields_loop(state, [field, ..acc], next_pending, parse_value)
+          case parse_field(state, next_pending, parse_value) {
+            Ok(#(field, state)) -> {
+              let #(next_pending, state) = consume_comments(state)
+              parse_fields_loop(
+                state,
+                [field, ..acc],
+                next_pending,
+                parse_value,
+              )
+            }
+            Error(e) -> Error(e)
+          }
         }
       }
     }

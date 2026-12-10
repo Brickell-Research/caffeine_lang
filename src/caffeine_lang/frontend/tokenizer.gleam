@@ -40,6 +40,27 @@ fn code_unit_at(s: String, i: Int) -> Int
 @external(javascript, "./tokenizer_ffi.mjs", "code_unit_length")
 fn code_unit_length(s: String) -> Int
 
+/// Splits off the longest `[A-Za-z0-9_]` prefix in one native scan rather
+/// than popping and re-concatenating one codepoint at a time.
+@external(erlang, "tokenizer_ffi", "split_identifier")
+@external(javascript, "./tokenizer_ffi.mjs", "split_identifier")
+fn read_identifier(s: String) -> #(String, String)
+
+/// Splits before the first "\n" (rest is "" if there is none).
+@external(erlang, "tokenizer_ffi", "split_at_newline")
+@external(javascript, "./tokenizer_ffi.mjs", "split_at_newline")
+fn read_until_newline(s: String) -> #(String, String)
+
+/// Splits before the first "\"" or "\n" (rest is "" if there is neither).
+@external(erlang, "tokenizer_ffi", "split_string_body")
+@external(javascript, "./tokenizer_ffi.mjs", "split_string_body")
+fn split_string_body(s: String) -> #(String, String)
+
+/// gleam_stdlib's string.drop_start UTF-8-encodes the whole string on JS.
+@external(erlang, "tokenizer_ffi", "drop_code_units")
+@external(javascript, "./tokenizer_ffi.mjs", "drop_code_units")
+fn drop_code_units(s: String, n: Int) -> String
+
 /// Internal tokenizer state.
 type TokenizerState {
   TokenizerState(source: String, line: Int, column: Int, at_line_start: Bool)
@@ -58,11 +79,11 @@ fn tokenize_loop(
   state: TokenizerState,
   acc: List(PositionedToken),
 ) -> Result(List(PositionedToken), TokenizerError) {
-  case pop_codepoint(state.source) {
-    Error(Nil) ->
+  case pop_codepoint_raw(state.source) {
+    #("", _) ->
       Ok([token.PositionedToken(token.EOF, state.line, state.column), ..acc])
 
-    Ok(#(char, rest)) -> {
+    #(char, rest) -> {
       case char {
         "\n" -> {
           let #(remaining, skipped) = skip_empty_lines(rest, 0)
@@ -164,7 +185,7 @@ fn tokenize_loop(
         }
 
         "\"" -> {
-          case read_string(rest, []) {
+          case read_string(rest) {
             Ok(#(str_content, remaining)) ->
               tokenize_loop(
                 advance(state, remaining, 2 + code_unit_length(str_content)),
@@ -182,21 +203,68 @@ fn tokenize_loop(
           }
         }
 
-        "{" -> emit_token(state, rest, token.SymbolLeftBrace, acc)
-        "}" -> emit_token(state, rest, token.SymbolRightBrace, acc)
-        "(" -> emit_token(state, rest, token.SymbolLeftParen, acc)
-        ")" -> emit_token(state, rest, token.SymbolRightParen, acc)
-        "[" -> emit_token(state, rest, token.SymbolLeftBracket, acc)
-        "]" -> emit_token(state, rest, token.SymbolRightBracket, acc)
-        ":" -> emit_token(state, rest, token.SymbolColon, acc)
-        "," -> emit_token(state, rest, token.SymbolComma, acc)
-        "*" -> emit_token(state, rest, token.SymbolStar, acc)
-        "|" -> emit_token(state, rest, token.SymbolPipe, acc)
-        "=" -> emit_token(state, rest, token.SymbolEquals, acc)
+        "{" ->
+          tokenize_loop(
+            advance(state, rest, 1),
+            push(state, token.SymbolLeftBrace, acc),
+          )
+        "}" ->
+          tokenize_loop(
+            advance(state, rest, 1),
+            push(state, token.SymbolRightBrace, acc),
+          )
+        "(" ->
+          tokenize_loop(
+            advance(state, rest, 1),
+            push(state, token.SymbolLeftParen, acc),
+          )
+        ")" ->
+          tokenize_loop(
+            advance(state, rest, 1),
+            push(state, token.SymbolRightParen, acc),
+          )
+        "[" ->
+          tokenize_loop(
+            advance(state, rest, 1),
+            push(state, token.SymbolLeftBracket, acc),
+          )
+        "]" ->
+          tokenize_loop(
+            advance(state, rest, 1),
+            push(state, token.SymbolRightBracket, acc),
+          )
+        ":" ->
+          tokenize_loop(
+            advance(state, rest, 1),
+            push(state, token.SymbolColon, acc),
+          )
+        "," ->
+          tokenize_loop(
+            advance(state, rest, 1),
+            push(state, token.SymbolComma, acc),
+          )
+        "*" ->
+          tokenize_loop(
+            advance(state, rest, 1),
+            push(state, token.SymbolStar, acc),
+          )
+        "|" ->
+          tokenize_loop(
+            advance(state, rest, 1),
+            push(state, token.SymbolPipe, acc),
+          )
+        "=" ->
+          tokenize_loop(
+            advance(state, rest, 1),
+            push(state, token.SymbolEquals, acc),
+          )
         "." -> {
           case pop_codepoint(rest) {
             Ok(#(".", after_dot)) ->
-              emit_token_n(state, after_dot, 2, token.SymbolDotDot, acc)
+              tokenize_loop(
+                advance(state, after_dot, 2),
+                push(state, token.SymbolDotDot, acc),
+              )
             _ ->
               Error(tokenizer_error.InvalidCharacter(
                 state.line,
@@ -279,67 +347,33 @@ fn advance(state: TokenizerState, source: String, len: Int) -> TokenizerState {
   )
 }
 
-fn emit_token(
+fn push(
   state: TokenizerState,
-  rest: String,
   tok: Token,
   acc: List(PositionedToken),
-) -> Result(List(PositionedToken), TokenizerError) {
-  emit_token_n(state, rest, 1, tok, acc)
-}
-
-fn emit_token_n(
-  state: TokenizerState,
-  rest: String,
-  len: Int,
-  tok: Token,
-  acc: List(PositionedToken),
-) -> Result(List(PositionedToken), TokenizerError) {
-  tokenize_loop(advance(state, rest, len), [
-    token.PositionedToken(tok, state.line, state.column),
-    ..acc
-  ])
+) -> List(PositionedToken) {
+  [token.PositionedToken(tok, state.line, state.column), ..acc]
 }
 
 fn skip_empty_lines(source: String, count: Int) -> #(String, Int) {
-  case pop_codepoint(source) {
-    Ok(#("\n", rest)) -> skip_empty_lines(rest, count + 1)
+  case source {
+    "\n" <> rest -> skip_empty_lines(rest, count + 1)
     _ -> #(source, count)
   }
 }
 
 fn count_indentation(source: String, count: Int) -> #(Int, String) {
-  case pop_codepoint(source) {
-    Ok(#(" ", rest)) -> count_indentation(rest, count + 1)
-    Ok(#("\t", rest)) -> count_indentation(rest, count + 2)
+  case source {
+    " " <> rest -> count_indentation(rest, count + 1)
+    "\t" <> rest -> count_indentation(rest, count + 2)
     _ -> #(count, source)
   }
 }
 
-fn read_until_newline(source: String) -> #(String, String) {
-  read_until_newline_loop(source, [])
-}
-
-fn read_until_newline_loop(
-  source: String,
-  acc: List(String),
-) -> #(String, String) {
-  case pop_codepoint(source) {
-    Ok(#("\n", _)) -> #(string.concat(list.reverse(acc)), source)
-    Ok(#(char, rest)) -> read_until_newline_loop(rest, [char, ..acc])
-    Error(Nil) -> #(string.concat(list.reverse(acc)), source)
-  }
-}
-
-fn read_string(
-  source: String,
-  acc: List(String),
-) -> Result(#(String, String), Nil) {
-  case pop_codepoint(source) {
-    Ok(#("\"", rest)) -> Ok(#(string.concat(list.reverse(acc)), rest))
-    Ok(#("\n", _)) -> Error(Nil)
-    Ok(#(char, rest)) -> read_string(rest, [char, ..acc])
-    Error(Nil) -> Error(Nil)
+fn read_string(source: String) -> Result(#(String, String), Nil) {
+  case split_string_body(source) {
+    #(content, "\"" <> rest) -> Ok(#(content, rest))
+    _ -> Error(Nil)
   }
 }
 
@@ -473,7 +507,7 @@ fn try_unit(
   case string.starts_with(source, unit) {
     False -> Error(Nil)
     True -> {
-      let after = string.drop_start(source, code_unit_length(unit))
+      let after = drop_code_units(source, code_unit_length(unit))
       case pop_codepoint(after) {
         Error(Nil) -> Ok(#(unit, after, code_unit_length(unit)))
         Ok(#(next, _)) ->
@@ -502,25 +536,6 @@ fn is_identifier_char(char: String) -> Bool {
 fn is_letter(char: String) -> Bool {
   let code = code_unit_at(char, 0)
   { code >= 65 && code <= 90 } || { code >= 97 && code <= 122 }
-}
-
-fn read_identifier(source: String) -> #(String, String) {
-  read_identifier_loop(source, [])
-}
-
-fn read_identifier_loop(
-  source: String,
-  acc: List(String),
-) -> #(String, String) {
-  case pop_codepoint(source) {
-    Ok(#(char, rest)) -> {
-      case is_identifier_char(char) {
-        True -> read_identifier_loop(rest, [char, ..acc])
-        False -> #(string.concat(list.reverse(acc)), source)
-      }
-    }
-    Error(Nil) -> #(string.concat(list.reverse(acc)), source)
-  }
 }
 
 fn keyword_or_identifier(word: String) -> Token {

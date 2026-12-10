@@ -27,3 +27,41 @@ export function code_unit_at(s, i) {
 export function code_unit_length(s) {
   return s.length;
 }
+
+export function split_identifier(s) {
+  let i = 0;
+  while (i < s.length) {
+    const c = s.charCodeAt(i);
+    if (
+      (c >= 97 && c <= 122) ||
+      (c >= 65 && c <= 90) ||
+      (c >= 48 && c <= 57) ||
+      c === 95
+    ) {
+      i++;
+    } else {
+      break;
+    }
+  }
+  return [s.substring(0, i), s.substring(i)];
+}
+
+export function split_at_newline(s) {
+  const i = s.indexOf("\n");
+  if (i === -1) return [s, ""];
+  return [s.substring(0, i), s.substring(i)];
+}
+
+export function split_string_body(s) {
+  let i = 0;
+  while (i < s.length) {
+    const c = s.charCodeAt(i);
+    if (c === 34 || c === 10) break;
+    i++;
+  }
+  return [s.substring(0, i), s.substring(i)];
+}
+
+export function drop_code_units(s, n) {
+  return s.substring(n);
+}
