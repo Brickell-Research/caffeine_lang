@@ -1,8 +1,10 @@
 import caffeine_lang/codegen/generator_utils
 import gleam/dict
+import gleam/list
 import gleam/option
 import gleam/string
 import gleeunit/should
+import terra_madre/common
 import terra_madre/hcl
 import terra_madre/terraform
 
@@ -75,4 +77,22 @@ pub fn render_terraform_config_with_resource_test() {
   { string.contains(result, "datadog") } |> should.be_true()
   // Should contain variable
   { string.contains(result, "dd_api_key") } |> should.be_true()
+}
+
+// ==== sanitize_terraform_identifier ====
+// * ✅ matches terra_madre on ASCII fast-path and grapheme fallback inputs
+
+pub fn sanitize_terraform_identifier_matches_terra_madre_test() {
+  [
+    "acme.platform.api.Checkout Latency",
+    "9_lives-ok",
+    "",
+    "a\r\nb",
+    "caf\u{00E9}",
+    "\u{212A}elvin",
+  ]
+  |> list.each(fn(name) {
+    generator_utils.sanitize_terraform_identifier(name)
+    |> should.equal(common.sanitize_terraform_identifier(name))
+  })
 }

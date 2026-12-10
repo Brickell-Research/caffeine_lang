@@ -24,7 +24,6 @@ import gleam/list
 import gleam/option.{type Option}
 import gleam/result
 import gleam/string
-import terra_madre/common
 import terra_madre/render
 import terra_madre/terraform
 
@@ -140,7 +139,10 @@ fn run_code_generation(
   let metadata_by_name =
     resolved_irs
     |> list.map(fn(ir) {
-      #(common.sanitize_terraform_identifier(ir.unique_identifier), ir.metadata)
+      #(
+        generator_utils.sanitize_terraform_identifier(ir.unique_identifier),
+        ir.metadata,
+      )
     })
     |> dict.from_list
 
