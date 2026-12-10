@@ -45,6 +45,9 @@ pub type SloFields {
     /// — semantic checks that need the type (E10 alignment, F13 latency
     /// monotonicity) skip pairs where either side is None.
     expectation_type: Option(ast.ExpectationType),
+    /// Notification handles from an `Escalates to` clause. Non-empty means
+    /// Datadog codegen emits burn rate alert monitors for this SLO.
+    escalates_to: List(String),
   )
 }
 

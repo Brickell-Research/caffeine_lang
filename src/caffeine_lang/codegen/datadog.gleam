@@ -16,6 +16,7 @@ import caffeine_lang/value
 import datadog_query/filter
 import datadog_query/lint
 import gleam/dict
+import gleam/float
 import gleam/int
 import gleam/list
 import gleam/option
@@ -163,7 +164,13 @@ pub fn generate_resources(
   |> list.try_fold(#([], []), fn(acc, ir) {
     let #(resources, warning_lists) = acc
     use #(resource, ir_warnings) <- result.try(ir_to_terraform_resource(ir))
-    Ok(#([resource, ..resources], [ir_warnings, ..warning_lists]))
+    use monitors <- result.try(burn_rate_monitors(ir, resource))
+    Ok(
+      #(list.append(list.reverse([resource, ..monitors]), resources), [
+        ir_warnings,
+        ..warning_lists
+      ]),
+    )
   })
   |> result.map(fn(pair) {
     #(list.reverse(pair.0), list.flatten(list.reverse(pair.1)))
@@ -360,14 +367,174 @@ fn build_description_expr(
   description: option.Option(String),
   runbook: option.Option(String),
 ) -> option.Option(hcl.Expr) {
+  description_text(description, runbook)
+  |> option.map(description_text_to_expr)
+}
+
+fn description_text(
+  description: option.Option(String),
+  runbook: option.Option(String),
+) -> option.Option(String) {
   let runbook_link = option.map(runbook, fn(url) { "[Runbook](" <> url <> ")" })
-  let combined = case description, runbook_link {
+  case description, runbook_link {
     option.None, option.None -> option.None
     option.Some(d), option.None -> option.Some(d)
     option.None, option.Some(r) -> option.Some(r)
     option.Some(d), option.Some(r) -> option.Some(d <> "\n\n" <> r)
   }
-  option.map(combined, description_text_to_expr)
+}
+
+/// A multiwindow burn rate alert: fires when the burn rate exceeds `rate`
+/// over both `long_window` and `short_window`.
+type BurnRateAlert {
+  BurnRateAlert(
+    severity: String,
+    rate: Float,
+    long_window: String,
+    short_window: String,
+  )
+}
+
+/// Datadog's recommended fast/slow burn rate alerts per SLO timeframe.
+/// See https://docs.datadoghq.com/service_level_objectives/burn_rate/
+fn burn_rate_alerts(window_in_days: Int) -> List(BurnRateAlert) {
+  let #(fast, slow) = case window_in_days {
+    7 -> #(16.8, 5.6)
+    90 -> #(21.6, 10.8)
+    _ -> #(14.4, 6.0)
+  }
+  [
+    BurnRateAlert("fast", fast, "1h", "5m"),
+    BurnRateAlert("slow", slow, "6h", "30m"),
+  ]
+}
+
+/// Builds the `slo alert` monitors for an IR with an `Escalates to` clause.
+/// Monitors copy the SLO resource's tags so they stay in sync.
+fn burn_rate_monitors(
+  ir: IntermediateRepresentation(Resolved),
+  slo_resource: terraform.Resource,
+) -> Result(List(terraform.Resource), CompilationError) {
+  case ir.slo.escalates_to {
+    [] -> Ok([])
+    targets -> {
+      let alerts = burn_rate_alerts(ir.slo.window_in_days)
+      use _ <- result.try(check_burn_rates_allowed(ir, alerts))
+      use timeframe <- result.map(window_to_timeframe(ir.slo.window_in_days))
+      let tags =
+        dict.get(slo_resource.attributes, "tags")
+        |> result.unwrap(hcl.ListExpr([]))
+      list.map(alerts, fn(alert) {
+        burn_rate_monitor(
+          ir,
+          slo_resource.name,
+          timeframe,
+          tags,
+          targets,
+          alert,
+        )
+      })
+    }
+  }
+}
+
+/// Datadog rejects burn rates above `1 / (1 - target)`, so low targets can't
+/// use the recommended fast burn rate.
+fn check_burn_rates_allowed(
+  ir: IntermediateRepresentation(Resolved),
+  alerts: List(BurnRateAlert),
+) -> Result(Nil, CompilationError) {
+  let error_budget = 1.0 -. ir.slo.threshold /. 100.0
+  list.try_each(alerts, fn(alert) {
+    case alert.rate *. error_budget <=. 1.0 {
+      True -> Ok(Nil)
+      False -> {
+        let min_target = { 1.0 -. 1.0 /. alert.rate } *. 100.0
+        Error(generator_utils.resolution_error(
+          vendor: constants.vendor_datadog,
+          msg: "expectation '"
+            <> ir_to_identifier(ir)
+            <> "' - 'Escalates to' requires a target of at least "
+            <> float.to_string(float.to_precision(min_target, 2))
+            <> "% for a "
+            <> int.to_string(ir.slo.window_in_days)
+            <> "d window (Datadog caps burn rate alerts at 1 / (1 - target))",
+        ))
+      }
+    }
+  })
+}
+
+fn burn_rate_monitor(
+  ir: IntermediateRepresentation(Resolved),
+  slo_resource_name: String,
+  timeframe: String,
+  tags: hcl.Expr,
+  targets: List(String),
+  alert: BurnRateAlert,
+) -> terraform.Resource {
+  let label = ir.metadata.friendly_label.value
+  let rate = case float.floor(alert.rate) == alert.rate {
+    True -> int.to_string(float.truncate(alert.rate))
+    False -> float.to_string(alert.rate)
+  }
+  let slo_id =
+    hcl.GetAttr(
+      hcl.GetAttr(
+        hcl.Identifier("datadog_service_level_objective"),
+        slo_resource_name,
+      ),
+      "id",
+    )
+  let query =
+    hcl.TemplateExpr([
+      hcl.LiteralPart("burn_rate(\""),
+      hcl.Interpolation(slo_id),
+      hcl.LiteralPart(
+        "\").over(\""
+        <> timeframe
+        <> "\").long_window(\""
+        <> alert.long_window
+        <> "\").short_window(\""
+        <> alert.short_window
+        <> "\") > "
+        <> rate,
+      ),
+    ])
+  let headline =
+    label
+    <> " is burning its error budget at "
+    <> rate
+    <> "x the sustainable rate over the last "
+    <> alert.long_window
+    <> "."
+  let message =
+    [
+      option.Some(headline),
+      description_text(ir.slo.description, ir.slo.runbook),
+      option.Some(string.join(targets, " ")),
+    ]
+    |> option.values
+    |> string.join("\n\n")
+
+  terraform.Resource(
+    type_: "datadog_monitor",
+    name: slo_resource_name <> "_" <> alert.severity <> "_burn",
+    attributes: dict.from_list([
+      #("name", hcl.StringLiteral(label <> " " <> alert.severity <> " burn")),
+      #("type", hcl.StringLiteral("slo alert")),
+      #("query", query),
+      #("message", description_text_to_expr(message)),
+      #("tags", tags),
+    ]),
+    blocks: [
+      hcl.simple_block("monitor_thresholds", [
+        #("critical", hcl.FloatLiteral(alert.rate)),
+      ]),
+    ],
+    meta: hcl.empty_meta(),
+    lifecycle: option.None,
+  )
 }
 
 fn description_text_to_expr(text: String) -> hcl.Expr {

@@ -10,7 +10,7 @@ import test_helpers
 pub fn slo_params_test() {
   let result = stdlib_artifacts.slo_params()
 
-  [#("returns eight params", dict.size(result), 8)]
+  [#("returns nine params", dict.size(result), 9)]
   |> test_helpers.table_test_1(fn(expected) { expected })
 }
 

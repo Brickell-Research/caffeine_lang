@@ -1,0 +1,14 @@
+### Checkout API must stay available for customers.
+"checkout_availability":
+  Guarantees 99.95% over 30d window as measured by "api_availability" with: {
+    env: "production",
+    status: true
+  }
+  Escalates to "@slack-payments-oncall", "@pagerduty-payments"
+
+"refund_availability":
+  Guarantees 99.9% over 7d window as measured by "api_availability" with: {
+    env: "production",
+    status: true
+  }
+  Escalates to "@slack-payments-oncall"

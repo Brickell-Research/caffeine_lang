@@ -210,7 +210,25 @@ fn format_expect_item(item: ExpectItem) -> String {
     body -> "\n" <> string.drop_end(format_comments(body, "  "), 1)
   }
 
-  comments <> name_line <> body_comments <> assumes_section <> guarantees_line
+  let escalates_line = case item.escalates {
+    option.Some(e) -> "\n" <> format_escalates(e)
+    option.None -> ""
+  }
+
+  comments
+  <> name_line
+  <> body_comments
+  <> assumes_section
+  <> guarantees_line
+  <> escalates_line
+}
+
+fn format_escalates(e: ast.Escalates) -> String {
+  let targets =
+    e.targets
+    |> list.map(fn(t) { "\"" <> t <> "\"" })
+    |> string.join(", ")
+  format_comments(e.leading_comments, "  ") <> "  Escalates to " <> targets
 }
 
 fn format_assumes(a: ast.Assumes) -> String {

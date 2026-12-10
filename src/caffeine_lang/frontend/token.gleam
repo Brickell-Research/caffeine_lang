@@ -9,6 +9,7 @@ pub type Token {
   KeywordTimeSlice
   KeywordAssumes
   KeywordGuarantees
+  KeywordEscalates
   KeywordOver
   KeywordWindow
   KeywordAs
@@ -75,6 +76,7 @@ pub fn to_string(tok: Token) -> String {
     KeywordTimeSlice -> "time_slice"
     KeywordAssumes -> "Assumes"
     KeywordGuarantees -> "Guarantees"
+    KeywordEscalates -> "Escalates"
     KeywordOver -> "over"
     KeywordWindow -> "window"
     KeywordAs -> "as"

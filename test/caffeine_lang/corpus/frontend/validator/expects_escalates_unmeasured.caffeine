@@ -1,0 +1,3 @@
+"vendor_uptime":
+  Guarantees 99.9% over 30d window
+  Escalates to "@slack-payments-oncall"

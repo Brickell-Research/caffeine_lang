@@ -91,6 +91,7 @@ pub fn slo_with_depends_on_test() {
       ),
       description: option.None,
       below_ms: option.None,
+      escalates_to: [],
       expectation_type: option.None,
     )
 

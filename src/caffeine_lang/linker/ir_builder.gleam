@@ -364,6 +364,14 @@ fn build_slo_fields(
   let below_ms =
     helpers.extract_value(index, "below_ms", value.extract_float)
     |> option.from_result
+  let escalates_to =
+    helpers.extract_value(index, "escalates_to", fn(v) {
+      case v {
+        value.ListValue(items) -> list.try_map(items, value.extract_string)
+        _ -> Error(Nil)
+      }
+    })
+    |> result.unwrap([])
 
   ir.SloFields(
     threshold: threshold,
@@ -375,6 +383,7 @@ fn build_slo_fields(
     depends_on: depends_on,
     description: description,
     below_ms: below_ms,
+    escalates_to: escalates_to,
     expectation_type: expectation_type,
   )
 }

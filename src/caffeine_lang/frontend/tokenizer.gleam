@@ -529,6 +529,7 @@ fn keyword_or_identifier(word: String) -> Token {
     "time_slice" -> token.KeywordTimeSlice
     "Assumes" -> token.KeywordAssumes
     "Guarantees" -> token.KeywordGuarantees
+    "Escalates" -> token.KeywordEscalates
     "over" -> token.KeywordOver
     "window" -> token.KeywordWindow
     "as" -> token.KeywordAs

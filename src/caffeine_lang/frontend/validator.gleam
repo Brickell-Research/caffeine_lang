@@ -55,6 +55,7 @@ pub type ValidatorError {
     referenced_by: String,
   )
   InvalidPercentageBounds(value: String, referenced_by: String)
+  EscalatesWithoutMeasurement(item_name: String)
 }
 
 /// Renders a validator error as a human-readable string.
@@ -122,6 +123,10 @@ pub fn error_to_string(err: ValidatorError) -> String {
       <> "' must be between 0.0 and 100.0, in '"
       <> referenced_by
       <> "'"
+    EscalatesWithoutMeasurement(item_name) ->
+      "Expectation '"
+      <> item_name
+      <> "' uses 'Escalates to' but has no 'as measured by', so there is no SLO to alert on"
   }
 }
 
@@ -208,6 +213,7 @@ pub fn validate_expects_file(
     collect_errors([
       validate_no_duplicates(extendables, fn(e) { e.name }, DuplicateExtendable),
       validate_extendables_are_provides(extendables),
+      validate_escalates_have_measurement(items),
     ])
   use <- guard_errors(structural_errors)
 
@@ -321,6 +327,18 @@ fn validate_measurement_items_extends(
       [requires_fields, provides_fields],
       extendable_map,
     )
+  })
+}
+
+fn validate_escalates_have_measurement(
+  items: List(ExpectItem),
+) -> Result(Nil, ValidatorError) {
+  list.try_each(items, fn(item) {
+    case item.escalates, item.guarantees.measured_by {
+      option.Some(_), option.None ->
+        Error(EscalatesWithoutMeasurement(item.name))
+      _, _ -> Ok(Nil)
+    }
   })
 }
 

@@ -90,6 +90,7 @@ fn generate_measurement_item(
 ///   - "threshold": PercentageValue from `Guarantees N%`
 ///   - "window_in_days": IntValue from `over <dur> window` (any unit normalized to days)
 ///   - "depends_on": DictValue with "hard"/"soft" -> ListValue(StringValue) from `Assumes:`
+///   - "escalates_to": ListValue(StringValue) from `Escalates to ...`
 ///   - <each `with:` field>: literal value (after extendable merge)
 fn generate_expect_item(
   item: ExpectItem,
@@ -110,6 +111,7 @@ fn generate_expect_item(
     )
     |> maybe_insert_below_ms(item.guarantees.below)
     |> maybe_insert_depends_on(item.assumes)
+    |> maybe_insert_escalates_to(item.escalates)
 
   let measurement_ref = case item.guarantees.measured_by {
     option.Some(mb) -> option.Some(mb.measurement)
@@ -184,6 +186,21 @@ fn maybe_insert_depends_on(
         [] -> inputs
         _ -> dict.insert(inputs, "depends_on", deps_to_value(a.deps))
       }
+  }
+}
+
+fn maybe_insert_escalates_to(
+  inputs: Dict(String, value.Value),
+  escalates: option.Option(ast.Escalates),
+) -> Dict(String, value.Value) {
+  case escalates {
+    option.None -> inputs
+    option.Some(e) ->
+      dict.insert(
+        inputs,
+        "escalates_to",
+        e.targets |> list.map(value.StringValue) |> value.ListValue,
+      )
   }
 }
 
