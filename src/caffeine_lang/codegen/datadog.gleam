@@ -23,7 +23,6 @@ import gleam/option
 import gleam/result
 import gleam/set
 import gleam/string
-import terra_madre/common
 import terra_madre/hcl
 import terra_madre/terraform
 
@@ -62,11 +61,13 @@ pub fn resolve_indicators(
     |> dict.to_list
     |> list.try_map(fn(pair) {
       let #(key, indicator) = pair
-      use resolved <- result.map(templatizer.parse_and_resolve_query_template(
-        indicator,
-        ir.values,
-        from: identifier,
-      ))
+      use resolved <- result.map(
+        templatizer.parse_and_resolve_query_template_indexed(
+          indicator,
+          values_index,
+          from: identifier,
+        ),
+      )
       #(key, resolved)
     }),
   )
@@ -102,9 +103,9 @@ pub fn resolve_indicators(
           )
         }),
       )
-      templatizer.parse_and_resolve_query_template(
+      templatizer.parse_and_resolve_query_template_indexed(
         evaluation_string,
-        ir.values,
+        values_index,
         from: identifier,
       )
       |> result.map(fn(resolved_evaluation) {
@@ -185,7 +186,7 @@ fn check_resource_name_collisions(
   irs
   |> list.try_fold(dict.new(), fn(seen, ir) {
     let resource_name =
-      common.sanitize_terraform_identifier(ir.unique_identifier)
+      generator_utils.sanitize_terraform_identifier(ir.unique_identifier)
     case dict.get(seen, resource_name) {
       Ok(other) ->
         Error(generator_utils.resolution_error(
@@ -210,7 +211,8 @@ fn check_resource_name_collisions(
 pub fn ir_to_terraform_resource(
   ir: IntermediateRepresentation(Resolved),
 ) -> Result(#(terraform.Resource, List(String)), CompilationError) {
-  let resource_name = common.sanitize_terraform_identifier(ir.unique_identifier)
+  let resource_name =
+    generator_utils.sanitize_terraform_identifier(ir.unique_identifier)
 
   let slo = ir.slo
   let threshold = slo.threshold

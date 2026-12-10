@@ -81,7 +81,20 @@ pub fn parse_and_resolve_query_template(
   value_tuples: List(ValueTuple),
   from identifier: String,
 ) -> Result(String, CompilationError) {
-  let index = helpers.index_value_tuples(value_tuples)
+  parse_and_resolve_query_template_indexed(
+    query,
+    helpers.index_value_tuples(value_tuples),
+    from: identifier,
+  )
+}
+
+/// `parse_and_resolve_query_template` with a prebuilt `index_value_tuples` index.
+@internal
+pub fn parse_and_resolve_query_template_indexed(
+  query: String,
+  index: dict.Dict(String, ValueTuple),
+  from identifier: String,
+) -> Result(String, CompilationError) {
   use resolved <- result.try(
     do_parse_and_resolve_query_template(query, index)
     |> result.map_error(fn(err) { errors.prefix_error(err, identifier) }),

@@ -1,6 +1,7 @@
 import caffeine_lang/errors.{type CompilationError}
 import caffeine_lang/linker/ir.{type IntermediateRepresentationMetaData}
 import gleam/option
+import terra_madre/common
 import terra_madre/render
 import terra_madre/terraform.{
   type Provider, type Resource, type TerraformSettings, type Variable,
@@ -13,6 +14,20 @@ import terra_madre/terraform.{
 @external(erlang, "codegen_ffi", "drop_end_codeunits")
 @external(javascript, "./codegen_ffi.mjs", "drop_end_codeunits")
 fn drop_end_codeunits(s: String, n: Int) -> String
+
+@external(erlang, "codegen_ffi", "sanitize_ascii_identifier")
+@external(javascript, "./codegen_ffi.mjs", "sanitize_ascii_identifier")
+fn sanitize_ascii_identifier(name: String) -> Result(String, Nil)
+
+/// Same result as `common.sanitize_terraform_identifier`, which walks
+/// graphemes via Intl.Segmenter on JS; ASCII input takes a codeunit fast path.
+@internal
+pub fn sanitize_terraform_identifier(name: String) -> String {
+  case sanitize_ascii_identifier(name) {
+    Ok(sanitized) -> sanitized
+    Error(Nil) -> common.sanitize_terraform_identifier(name)
+  }
+}
 
 /// Render a Terraform config from resources, settings, providers, and variables.
 /// Assembles the standard Config structure and renders it to HCL.
