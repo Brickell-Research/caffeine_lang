@@ -361,6 +361,7 @@ fn validate_expect_items_extends(
       extendable_names,
     ))
     use _ <- result.try(validate_no_duplicate_extends(item.extends, item.name))
+    use <- bool.guard(when: item.extends == [], return: Ok(Nil))
     // Check that item's `with: {...}` args don't overshadow extended fields.
     // Unmeasured expectations have no `with:`, so contribute an empty set.
     let with_fields = case item.guarantees.measured_by {

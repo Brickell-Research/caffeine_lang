@@ -110,8 +110,7 @@ fn validate_measured_expectations(
     input_param_collections: expectations_measurement_collection,
     get_inputs: fn(expectation) { expectation.inputs },
     get_params: fn(measurement) {
-      measurement.params
-      |> dict.filter(fn(key, _) { !dict.has_key(measurement.inputs, key) })
+      dict.drop(measurement.params, dict.keys(measurement.inputs))
     },
     with: fn(expectation) {
       "expectation '" <> path_prefix <> expectation.name <> "'"
