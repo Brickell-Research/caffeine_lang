@@ -6,6 +6,7 @@ import caffeine_lang/frontend/ast.{
   type TypeAlias, type Validated,
 }
 import caffeine_lang/linker/expectations.{type Expectation, Expectation}
+import caffeine_lang/linker/ir
 import caffeine_lang/linker/measurements.{
   type Measurement, type Raw, Measurement,
 }
@@ -90,7 +91,6 @@ fn generate_measurement_item(
 ///   - "threshold": PercentageValue from `Guarantees N%`
 ///   - "window_in_days": IntValue from `over <dur> window` (any unit normalized to days)
 ///   - "depends_on": DictValue with "hard"/"soft" -> ListValue(StringValue) from `Assumes:`
-///   - "escalates_to": ListValue(StringValue) from `Escalates to ...`
 ///   - <each `with:` field>: literal value (after extendable merge)
 fn generate_expect_item(
   item: ExpectItem,
@@ -111,7 +111,6 @@ fn generate_expect_item(
     )
     |> maybe_insert_below_ms(item.guarantees.below)
     |> maybe_insert_depends_on(item.assumes)
-    |> maybe_insert_escalates_to(item.escalates)
 
   let measurement_ref = case item.guarantees.measured_by {
     option.Some(mb) -> option.Some(mb.measurement)
@@ -125,6 +124,7 @@ fn generate_expect_item(
     measurement_ref: measurement_ref,
     inputs: inputs,
     description: description,
+    escalations: list.map(item.escalates, lower_escalates),
   )
 }
 
@@ -189,18 +189,37 @@ fn maybe_insert_depends_on(
   }
 }
 
-fn maybe_insert_escalates_to(
-  inputs: Dict(String, value.Value),
-  escalates: option.Option(ast.Escalates),
-) -> Dict(String, value.Value) {
-  case escalates {
-    option.None -> inputs
-    option.Some(e) ->
-      dict.insert(
-        inputs,
-        "escalates_to",
-        e.targets |> list.map(value.StringValue) |> value.ListValue,
+/// The validator guarantees burn windows are whole hours and silence
+/// durations are whole minutes, so truncation is exact.
+fn lower_escalates(e: ast.Escalates) -> ir.Escalation {
+  let kind = case e.kind {
+    option.None -> ir.AllKinds
+    option.Some(ast.Burn(condition)) ->
+      ir.Burn(
+        option.map(condition, fn(c) {
+          ir.BurnCondition(
+            rate: c.rate,
+            window_hours: float.truncate(
+              duration_to_ms(c.window) /. 3_600_000.0,
+            ),
+          )
+        }),
       )
+    option.Some(ast.Silence(longer_than)) ->
+      ir.Silence(
+        option.map(longer_than, fn(d) {
+          float.truncate(duration_to_ms(d) /. 60_000.0)
+        }),
+      )
+  }
+  ir.Escalation(kind:, targets: e.targets)
+}
+
+fn duration_to_ms(d: ast.DurationLiteral) -> Float {
+  case value.duration_unit_from_string(d.unit) {
+    Ok(unit) -> value.duration_to_milliseconds(d.amount, unit)
+    // Unreachable — tokenizer only emits known suffixes.
+    Error(Nil) -> 0.0
   }
 }
 

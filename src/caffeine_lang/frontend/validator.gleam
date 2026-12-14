@@ -11,6 +11,7 @@ import caffeine_lang/types.{
   ParsedRefinement, ParsedTypeAliasRef, Percentage, SemanticType,
   String as StringType,
 }
+import caffeine_lang/value
 import gleam/bool
 import gleam/dict
 import gleam/float
@@ -56,6 +57,10 @@ pub type ValidatorError {
   )
   InvalidPercentageBounds(value: String, referenced_by: String)
   EscalatesWithoutMeasurement(item_name: String)
+  InvalidBurnRate(item_name: String, rate: Float)
+  InvalidBurnWindow(item_name: String, window: String)
+  InvalidSilenceDuration(item_name: String, duration: String)
+  DuplicateEscalation(item_name: String, kind: String)
 }
 
 /// Renders a validator error as a human-readable string.
@@ -126,7 +131,31 @@ pub fn error_to_string(err: ValidatorError) -> String {
     EscalatesWithoutMeasurement(item_name) ->
       "Expectation '"
       <> item_name
-      <> "' uses 'Escalates to' but has no 'as measured by', so there is no SLO to alert on"
+      <> "' uses 'Escalates' but has no 'as measured by', so there is no SLO to alert on"
+    InvalidBurnRate(item_name, rate) ->
+      "Expectation '"
+      <> item_name
+      <> "' escalates burn above "
+      <> float.to_string(rate)
+      <> "x, but a burn rate must be above 1x (at 1x the error budget lasts exactly the SLO window)"
+    InvalidBurnWindow(item_name, window) ->
+      "Expectation '"
+      <> item_name
+      <> "' escalates burn for "
+      <> window
+      <> ", but the burn window must be a whole number of hours between 1h and 48h"
+    InvalidSilenceDuration(item_name, duration) ->
+      "Expectation '"
+      <> item_name
+      <> "' escalates silence longer than "
+      <> duration
+      <> ", but the silence duration must be a whole number of minutes of at least 10m"
+    DuplicateEscalation(item_name, kind) ->
+      "Expectation '"
+      <> item_name
+      <> "' escalates '"
+      <> kind
+      <> "' more than once"
   }
 }
 
@@ -214,6 +243,7 @@ pub fn validate_expects_file(
       validate_no_duplicates(extendables, fn(e) { e.name }, DuplicateExtendable),
       validate_extendables_are_provides(extendables),
       validate_escalates_have_measurement(items),
+      validate_escalations(items),
     ])
   use <- guard_errors(structural_errors)
 
@@ -335,11 +365,119 @@ fn validate_escalates_have_measurement(
 ) -> Result(Nil, ValidatorError) {
   list.try_each(items, fn(item) {
     case item.escalates, item.guarantees.measured_by {
-      option.Some(_), option.None ->
-        Error(EscalatesWithoutMeasurement(item.name))
+      [_, ..], option.None -> Error(EscalatesWithoutMeasurement(item.name))
       _, _ -> Ok(Nil)
     }
   })
+}
+
+fn validate_escalations(
+  items: List(ExpectItem),
+) -> Result(Nil, ValidatorError) {
+  list.try_each(items, fn(item) {
+    use _ <- result.try(
+      list.try_each(item.escalates, fn(e) {
+        validate_alert_condition(item.name, e.kind)
+      }),
+    )
+    validate_no_duplicate_escalations(item)
+  })
+}
+
+fn validate_alert_condition(
+  item_name: String,
+  kind: option.Option(ast.AlertKind),
+) -> Result(Nil, ValidatorError) {
+  case kind {
+    option.Some(ast.Burn(option.Some(c))) -> {
+      let hours = duration_ms(c.window) /. 3_600_000.0
+      use <- bool.guard(
+        c.rate <=. 1.0,
+        Error(InvalidBurnRate(item_name, c.rate)),
+      )
+      case is_whole(hours) && hours >=. 1.0 && hours <=. 48.0 {
+        True -> Ok(Nil)
+        False ->
+          Error(InvalidBurnWindow(item_name, describe_duration(c.window)))
+      }
+    }
+    option.Some(ast.Silence(option.Some(d))) -> {
+      let minutes = duration_ms(d) /. 60_000.0
+      case is_whole(minutes) && minutes >=. 10.0 {
+        True -> Ok(Nil)
+        False -> Error(InvalidSilenceDuration(item_name, describe_duration(d)))
+      }
+    }
+    _ -> Ok(Nil)
+  }
+}
+
+/// A bare `Escalates to` counts as both `burn` and `silence` at their defaults.
+fn validate_no_duplicate_escalations(
+  item: ExpectItem,
+) -> Result(Nil, ValidatorError) {
+  item.escalates
+  |> list.flat_map(fn(e) {
+    case e.kind {
+      option.None -> [ast.Burn(option.None), ast.Silence(option.None)]
+      option.Some(kind) -> [kind]
+    }
+  })
+  |> list.try_fold(set.new(), fn(seen, kind) {
+    let key = alert_kind_key(kind)
+    case set.contains(seen, key) {
+      True -> Error(DuplicateEscalation(item.name, describe_alert_kind(kind)))
+      False -> Ok(set.insert(seen, key))
+    }
+  })
+  |> result.replace(Nil)
+}
+
+/// Durations are normalized so `1h` and `60m` compare equal.
+fn alert_kind_key(kind: ast.AlertKind) -> #(String, Float, Float) {
+  case kind {
+    ast.Burn(option.None) -> #("burn", 0.0, 0.0)
+    ast.Burn(option.Some(c)) -> #("burn", c.rate, duration_ms(c.window))
+    ast.Silence(option.None) -> #("silence", 0.0, 0.0)
+    ast.Silence(option.Some(d)) -> #("silence", 0.0, duration_ms(d))
+  }
+}
+
+fn describe_alert_kind(kind: ast.AlertKind) -> String {
+  case kind {
+    ast.Burn(option.None) -> "burn"
+    ast.Burn(option.Some(c)) ->
+      "burn when above "
+      <> describe_amount(c.rate)
+      <> "x for "
+      <> describe_duration(c.window)
+    ast.Silence(option.None) -> "silence"
+    ast.Silence(option.Some(d)) ->
+      "silence when longer than " <> describe_duration(d)
+  }
+}
+
+fn describe_duration(d: ast.DurationLiteral) -> String {
+  describe_amount(d.amount) <> d.unit
+}
+
+fn describe_amount(f: Float) -> String {
+  case is_whole(f) {
+    True -> int.to_string(float.truncate(f))
+    False -> float.to_string(f)
+  }
+}
+
+fn is_whole(f: Float) -> Bool {
+  float.floor(f) == f
+}
+
+fn duration_ms(d: ast.DurationLiteral) -> Float {
+  case value.duration_unit_from_string(d.unit) {
+    Ok(unit) -> value.duration_to_milliseconds(d.amount, unit)
+    // Unreachable — tokenizer only emits known suffixes.
+    Error(Nil) -> 0.0
+  }
 }
 
 /// Validates extends references for expect items.

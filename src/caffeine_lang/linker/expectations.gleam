@@ -1,5 +1,6 @@
 import caffeine_lang/errors.{type CompilationError}
 import caffeine_lang/helpers
+import caffeine_lang/linker/ir.{type Escalation}
 import caffeine_lang/linker/measurements.{
   type Measurement, type MeasurementValidated,
 }
@@ -27,6 +28,7 @@ pub type Expectation {
     measurement_ref: Option(String),
     inputs: dict.Dict(String, Value),
     description: Option(String),
+    escalations: List(Escalation),
   )
 }
 

@@ -210,17 +210,17 @@ fn format_expect_item(item: ExpectItem) -> String {
     body -> "\n" <> string.drop_end(format_comments(body, "  "), 1)
   }
 
-  let escalates_line = case item.escalates {
-    option.Some(e) -> "\n" <> format_escalates(e)
-    option.None -> ""
-  }
+  let escalates_lines =
+    item.escalates
+    |> list.map(fn(e) { "\n" <> format_escalates(e) })
+    |> string.concat
 
   comments
   <> name_line
   <> body_comments
   <> assumes_section
   <> guarantees_line
-  <> escalates_line
+  <> escalates_lines
 }
 
 fn format_escalates(e: ast.Escalates) -> String {
@@ -228,7 +228,27 @@ fn format_escalates(e: ast.Escalates) -> String {
     e.targets
     |> list.map(fn(t) { "\"" <> t <> "\"" })
     |> string.join(", ")
-  format_comments(e.leading_comments, "  ") <> "  Escalates to " <> targets
+  format_comments(e.leading_comments, "  ")
+  <> "  Escalates "
+  <> format_alert_kind(e.kind)
+  <> "to "
+  <> targets
+}
+
+fn format_alert_kind(kind: option.Option(ast.AlertKind)) -> String {
+  case kind {
+    option.None -> ""
+    option.Some(ast.Burn(option.None)) -> "burn "
+    option.Some(ast.Burn(option.Some(c))) ->
+      "burn when above "
+      <> format_amount(c.rate)
+      <> "x for "
+      <> format_duration_literal(c.window)
+      <> " "
+    option.Some(ast.Silence(option.None)) -> "silence "
+    option.Some(ast.Silence(option.Some(d))) ->
+      "silence when longer than " <> format_duration_literal(d) <> " "
+  }
 }
 
 fn format_assumes(a: ast.Assumes) -> String {

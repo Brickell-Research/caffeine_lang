@@ -345,6 +345,10 @@ pub fn validate_measurements_file_test() {
 // * ❌ Requires extendable in expects file (only Provides allowed)
 // * ❌ expectation provides field overshadows extendable provides field
 // * ❌ Escalates to on an unmeasured expectation
+// * ❌ burn rate at or below 1x
+// * ❌ burn window not a whole number of hours in 1h-48h
+// * ❌ silence duration under 10m
+// * ❌ bare Escalates to plus Escalates silence routes silence twice
 pub fn validate_expects_file_test() {
   // Happy paths
   [
@@ -466,6 +470,30 @@ pub fn validate_expects_file_test() {
       "Escalates to on an unmeasured expectation",
       parse_expects("expects_escalates_unmeasured"),
       Error([validator.EscalatesWithoutMeasurement(item_name: "vendor_uptime")]),
+    ),
+    #(
+      "burn rate at or below 1x",
+      parse_expects("expects_escalates_invalid_burn_rate"),
+      Error([validator.InvalidBurnRate(item_name: "search", rate: 1.0)]),
+    ),
+    #(
+      "burn window not a whole number of hours in 1h-48h",
+      parse_expects("expects_escalates_invalid_burn_window"),
+      Error([validator.InvalidBurnWindow(item_name: "search", window: "90m")]),
+    ),
+    #(
+      "silence duration under 10m",
+      parse_expects("expects_escalates_invalid_silence"),
+      Error([
+        validator.InvalidSilenceDuration(item_name: "search", duration: "5m"),
+      ]),
+    ),
+    #(
+      "bare Escalates to plus Escalates silence routes silence twice",
+      parse_expects("expects_escalates_duplicate"),
+      Error([
+        validator.DuplicateEscalation(item_name: "search", kind: "silence"),
+      ]),
     ),
   ]
   |> test_helpers.table_test_1(fn(file) {

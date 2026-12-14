@@ -1,0 +1,4 @@
+"search":
+  Guarantees 99.9% over 30d window as measured by "api_availability" with: {}
+  Escalates to "@slack-search"
+  Escalates silence to "@pagerduty-search"

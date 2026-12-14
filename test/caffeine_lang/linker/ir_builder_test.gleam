@@ -398,6 +398,7 @@ pub fn build_all_test() {
           #("threshold", value.PercentageValue(99.9)),
         ]),
         description: option.None,
+        escalations: [],
       )
 
     let assert Ok([ir]) =
@@ -451,6 +452,7 @@ pub fn build_all_list_misc_test() {
         #("threshold", value.PercentageValue(99.9)),
       ]),
       description: option.None,
+      escalations: [],
     )
 
   let assert Ok([ir]) =
@@ -539,5 +541,6 @@ fn make_expectation(
     measurement_ref: option.Some("test_measurement"),
     inputs: dict.from_list(inputs),
     description: option.None,
+    escalations: [],
   )
 }

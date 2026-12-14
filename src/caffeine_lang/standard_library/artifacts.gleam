@@ -82,15 +82,6 @@ pub fn slo_params() -> dict.Dict(String, ParamInfo) {
       ),
     ),
     #(
-      "escalates_to",
-      ParamInfo(
-        type_: ModifierType(
-          Optional(CollectionType(ListType(PrimitiveType(StringType)))),
-        ),
-        description: "Notification handles for burn rate alerts (from the `Escalates to` clause)",
-      ),
-    ),
-    #(
       "depends_on",
       ParamInfo(
         type_: ModifierType(
