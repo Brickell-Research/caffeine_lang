@@ -423,7 +423,7 @@ fn parse_optional_expectation_type(
 ///        ...)?
 ///     Guarantees <pct>% (below <dur>)? over <dur> window
 ///       (as measured by "<measurement>" with: { <fields> })?
-///     (Escalates to "<target>" (, "<target>")*)?
+///     (Escalates (<kind> (when <condition>)?)? to "<target>" (, "<target>")*)*
 fn parse_expect_item(
   state: ParserState,
   leading_comments: List(Comment),
@@ -434,7 +434,7 @@ fn parse_expect_item(
   let #(body_comments, state) = consume_comments(state)
   use #(assumes, state) <- result.try(parse_optional_assumes(state))
   use #(guarantees, state) <- result.try(parse_guarantees(state))
-  use #(escalates, state) <- result.try(parse_optional_escalates(state))
+  use #(escalates, state) <- result.try(parse_escalates_lines(state, []))
   Ok(#(
     ast.ExpectItem(
       name:,
@@ -449,15 +449,17 @@ fn parse_expect_item(
   ))
 }
 
-/// Comments before `Escalates` belong to it; if no `Escalates` follows, the
-/// state is left untouched so they stay with the next item.
-fn parse_optional_escalates(
+/// Comments before an `Escalates` line belong to it; if no `Escalates`
+/// follows, the state is left untouched so they stay with the next item.
+fn parse_escalates_lines(
   state: ParserState,
-) -> Result(#(option.Option(ast.Escalates), ParserState), ParserError) {
+  acc: List(ast.Escalates),
+) -> Result(#(List(ast.Escalates), ParserState), ParserError) {
   let #(leading_comments, after_comments) = consume_comments(state)
   case peek(after_comments) {
     token.KeywordEscalates -> {
       let state = advance(after_comments)
+      use #(kind, state) <- result.try(parse_optional_alert_kind(state))
       // `to` is matched contextually, not reserved, so `to` stays usable as a field name.
       use state <- result.try(expect(state, token.Identifier("to"), "to"))
       use #(first, state) <- result.try(parse_string_literal(state))
@@ -466,10 +468,95 @@ fn parse_optional_escalates(
         [first],
         parse_string_literal,
       ))
-      Ok(#(option.Some(ast.Escalates(targets:, leading_comments:)), state))
+      parse_escalates_lines(state, [
+        ast.Escalates(kind:, targets:, leading_comments:),
+        ..acc
+      ])
     }
-    _ -> Ok(#(option.None, state))
+    _ -> Ok(#(list.reverse(acc), state))
   }
+}
+
+/// Parses the optional `burn [when above <rate>x for <window>]` or
+/// `silence [when longer than <duration>]` between `Escalates` and `to`.
+fn parse_optional_alert_kind(
+  state: ParserState,
+) -> Result(#(option.Option(ast.AlertKind), ParserState), ParserError) {
+  case peek(state) {
+    token.Identifier("to") -> Ok(#(option.None, state))
+    token.Identifier("burn") -> {
+      let state = advance(state)
+      case peek(state) {
+        token.Identifier("when") -> {
+          let state = advance(state)
+          use state <- result.try(expect(
+            state,
+            token.Identifier("above"),
+            "above",
+          ))
+          use #(rate, state) <- result.try(parse_burn_rate(state))
+          use state <- result.try(expect(state, token.Identifier("for"), "for"))
+          use #(window, state) <- result.try(parse_duration_literal(state))
+          Ok(#(
+            option.Some(
+              ast.Burn(option.Some(ast.BurnCondition(rate:, window:))),
+            ),
+            state,
+          ))
+        }
+        _ -> Ok(#(option.Some(ast.Burn(option.None)), state))
+      }
+    }
+    token.Identifier("silence") -> {
+      let state = advance(state)
+      case peek(state) {
+        token.Identifier("when") -> {
+          let state = advance(state)
+          use state <- result.try(expect(
+            state,
+            token.Identifier("longer"),
+            "longer",
+          ))
+          use state <- result.try(expect(
+            state,
+            token.Identifier("than"),
+            "than",
+          ))
+          use #(longer_than, state) <- result.try(parse_duration_literal(state))
+          Ok(#(option.Some(ast.Silence(option.Some(longer_than))), state))
+        }
+        _ -> Ok(#(option.Some(ast.Silence(option.None)), state))
+      }
+    }
+    tok ->
+      Error(parser_error.UnexpectedToken(
+        "burn, silence, or to",
+        token.to_string(tok),
+        state.line,
+        state.column,
+      ))
+  }
+}
+
+/// Parses a burn rate multiplier such as `14.4x` or `6x`; the tokenizer
+/// splits these into a number followed by the `x` keyword.
+fn parse_burn_rate(
+  state: ParserState,
+) -> Result(#(Float, ParserState), ParserError) {
+  let rate = case peek(state) {
+    token.LiteralFloat(f) -> Ok(f)
+    token.LiteralInteger(i) -> Ok(int.to_float(i))
+    tok ->
+      Error(parser_error.UnexpectedToken(
+        "burn rate (e.g. 14.4x)",
+        token.to_string(tok),
+        state.line,
+        state.column,
+      ))
+  }
+  use rate <- result.try(rate)
+  use state <- result.try(expect(advance(state), token.KeywordX, "x"))
+  Ok(#(rate, state))
 }
 
 fn parse_optional_assumes(

@@ -125,6 +125,7 @@ fn build_measured(
       index,
       expectation.description,
       measurement.expectation_type,
+      expectation.escalations,
     )
 
   // Resolve vendor from lookup.
@@ -178,7 +179,13 @@ fn build_unmeasured(
   let misc_metadata = extract_misc_metadata(value_tuples, reserved_labels)
   let unique_name = unique_name(org, team, service, expectation.name)
   // Unmeasured expectations have no backing measurement, so no declared type.
-  let slo = build_slo_fields(index, expectation.description, option.None)
+  let slo =
+    build_slo_fields(
+      index,
+      expectation.description,
+      option.None,
+      expectation.escalations,
+    )
 
   ir.IntermediateRepresentation(
     metadata: ir.IntermediateRepresentationMetaData(
@@ -336,6 +343,7 @@ fn build_slo_fields(
   index: dict.Dict(String, helpers.ValueTuple),
   description: option.Option(String),
   expectation_type: option.Option(ast.ExpectationType),
+  escalations: List(ir.Escalation),
 ) -> ir.SloFields {
   let threshold =
     helpers.extract_value(index, "threshold", value.extract_percentage)
@@ -363,14 +371,6 @@ fn build_slo_fields(
   let below_ms =
     helpers.extract_value(index, "below_ms", value.extract_float)
     |> option.from_result
-  let escalates_to =
-    helpers.extract_value(index, "escalates_to", fn(v) {
-      case v {
-        value.ListValue(items) -> list.try_map(items, value.extract_string)
-        _ -> Error(Nil)
-      }
-    })
-    |> result.unwrap([])
 
   ir.SloFields(
     threshold: threshold,
@@ -382,7 +382,7 @@ fn build_slo_fields(
     depends_on: depends_on,
     description: description,
     below_ms: below_ms,
-    escalates_to: escalates_to,
+    escalations: escalations,
     expectation_type: expectation_type,
   )
 }

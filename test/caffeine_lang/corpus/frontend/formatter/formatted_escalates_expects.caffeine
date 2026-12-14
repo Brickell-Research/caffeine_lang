@@ -10,3 +10,10 @@
 "refunds":
   Guarantees 99.9% over 7d window as measured by "api_availability" with: {}
   Escalates to "@slack-payments-oncall"
+
+"search":
+  Guarantees 99.9% over 30d window as measured by "api_availability" with: {}
+  Escalates burn when above 14.4x for 1h to "@pagerduty-search"
+  Escalates burn to "@slack-search"
+  Escalates silence when longer than 30m to "@slack-search"
+  Escalates silence to "@pagerduty-search"

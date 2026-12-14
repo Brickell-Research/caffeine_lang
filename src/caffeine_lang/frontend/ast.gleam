@@ -156,7 +156,7 @@ pub type ExpectationType {
 /// An expectation has an optional `Assumes:` section listing dependencies,
 /// a required `Guarantees ...` clause carrying threshold, window, optional
 /// latency, and an optional `as measured by ... with: {...}` reference, and
-/// an optional trailing `Escalates to ...` clause.
+/// zero or more trailing `Escalates ... to ...` lines.
 /// `body_comments` are the comments between the header line and the first
 /// `Assumes`/`Guarantees` clause.
 pub type ExpectItem {
@@ -165,16 +165,36 @@ pub type ExpectItem {
     extends: List(String),
     assumes: Option(Assumes),
     guarantees: Guarantees,
-    escalates: Option(Escalates),
+    escalates: List(Escalates),
     leading_comments: List(Comment),
     body_comments: List(Comment),
   )
 }
 
-/// The `Escalates to "<target>", ...` clause. Targets are notification
-/// handles (e.g. `@slack-team`) that burn rate alerts notify.
+/// An `Escalates [<kind> [when <condition>]] to "<target>", ...` line.
+/// Targets are notification handles (e.g. `@slack-team`). A `None` kind
+/// (bare `Escalates to`) routes every alert kind at its default condition.
 pub type Escalates {
-  Escalates(targets: List(String), leading_comments: List(Comment))
+  Escalates(
+    kind: Option(AlertKind),
+    targets: List(String),
+    leading_comments: List(Comment),
+  )
+}
+
+/// The failure an `Escalates` line routes. A `None` condition means the
+/// kind's default.
+pub type AlertKind {
+  /// `burn [when above <rate>x for <window>]`.
+  Burn(condition: Option(BurnCondition))
+  /// `silence [when longer than <duration>]`: no data reported for that long.
+  Silence(longer_than: Option(DurationLiteral))
+}
+
+/// Fires when the error budget burns faster than `rate` times the
+/// sustainable rate over `window`.
+pub type BurnCondition {
+  BurnCondition(rate: Float, window: DurationLiteral)
 }
 
 /// The `Assumes:` section of an expectation. Holds dependency lines.

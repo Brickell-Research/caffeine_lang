@@ -1,0 +1,16 @@
+"checkout_availability":
+  Guarantees 99.95% over 30d window as measured by "api_availability" with: {
+    env: "production",
+    status: true
+  }
+  Escalates burn when above 14.4x for 1h to "@pagerduty-payments"
+  Escalates burn when above 3x for 24h to "@slack-payments-oncall"
+  Escalates silence when longer than 30m to "@slack-payments-oncall"
+  Escalates silence when longer than 4h to "@pagerduty-payments"
+
+"refund_availability":
+  Guarantees 99.9% over 7d window as measured by "api_availability" with: {
+    env: "production",
+    status: true
+  }
+  Escalates silence when longer than 30m to "@slack-refunds"

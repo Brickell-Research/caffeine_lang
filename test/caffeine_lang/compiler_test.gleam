@@ -61,6 +61,7 @@ fn read_vendor_measurement(
 // * ✅ happy path - multiple (3 SLOs across 2 teams)
 // * ✅ happy path - type alias (E2E test with type alias in Requires)
 // * ✅ happy path - escalates (burn rate monitors per SLO timeframe)
+// * ✅ happy path - escalation kinds (custom burn tiers, tiered silence merged across SLOs)
 pub fn compile_test() {
   [
     // happy path - none
@@ -107,6 +108,14 @@ pub fn compile_test() {
         corpus_path("happy_path_escalates_expectations"),
       ),
       Ok(read_corpus("happy_path_escalates_output.tf")),
+    ),
+    #(
+      "happy path - escalation kinds (custom burn tiers, tiered silence merged across SLOs)",
+      #(
+        corpus_path("happy_path_single_measurements.caffeine"),
+        corpus_path("happy_path_escalation_kinds_expectations"),
+      ),
+      Ok(read_corpus("happy_path_escalation_kinds_output.tf")),
     ),
   ]
   |> test_helpers.table_test_1(fn(input) {
@@ -485,6 +494,29 @@ pub fn compile_from_strings_escalates_rejects_low_target_test() {
     )
   errors.to_message(err)
   |> string.contains("requires a target of at least 93.06% for a 30d window")
+  |> should.be_true()
+}
+
+pub fn compile_from_strings_escalates_rejects_budget_overrun_test() {
+  let assert Ok(measurements_src) =
+    simplifile.read(corpus_path("happy_path_single_measurements.caffeine"))
+  let expectations_src =
+    "\"checkout\":
+  Guarantees 99.9% over 7d window as measured by \"api_availability\" with: {
+    env: \"production\",
+    status: true
+  }
+  Escalates burn when above 5x for 48h to \"@slack-payments-oncall\""
+
+  let assert Error(err) =
+    compiler.compile_from_strings(
+      measurements_src,
+      expectations_src,
+      "acme/payments/slos.caffeine",
+      vendor: "datadog",
+    )
+  errors.to_message(err)
+  |> string.contains("only fires after 142.86% of the 7d error budget is spent")
   |> should.be_true()
 }
 

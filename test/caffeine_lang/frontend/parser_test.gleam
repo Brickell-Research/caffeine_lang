@@ -789,6 +789,7 @@ pub fn parse_errors_test() {
 // * ✅ error on line 2 reports line 2
 // * ✅ error after blank lines reports correct line
 // * ✅ expects file error reports correct line
+// * ✅ unknown Escalates kind reports the offending word
 pub fn parse_error_line_numbers_test() {
   // Measurements file errors
   [
@@ -814,6 +815,13 @@ pub fn parse_error_line_numbers_test() {
       "\"test\":\n  Requires { foo: String }",
       Error([
         parser_error.UnexpectedToken("Guarantees", "Requires", 1, 7),
+      ]),
+    ),
+    #(
+      "unknown Escalates kind reports the offending word",
+      "\"test\":\n  Guarantees 99.9% over 30d window\n  Escalates loudly",
+      Error([
+        parser_error.UnexpectedToken("burn, silence, or to", "loudly", 3, 13),
       ]),
     ),
   ]

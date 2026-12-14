@@ -103,6 +103,7 @@ pub fn validate_expectations_test() {
           measurement_ref: option.Some("success_rate"),
           inputs: dict.from_list([#("percentile", value.PercentageValue(99.9))]),
           description: option.None,
+          escalations: [],
         ),
       ],
       Ok([
@@ -114,6 +115,7 @@ pub fn validate_expectations_test() {
               #("percentile", value.PercentageValue(99.9)),
             ]),
             description: option.None,
+            escalations: [],
           ),
           option.Some(measurements.Measurement(
             name: "success_rate",
@@ -149,6 +151,7 @@ pub fn validate_expectations_test() {
           measurement_ref: option.Some("success_rate_with_defaulted"),
           inputs: dict.from_list([#("threshold", value.PercentageValue(99.9))]),
           description: option.None,
+          escalations: [],
         ),
       ],
       True,
@@ -178,12 +181,14 @@ pub fn validate_expectations_test() {
           measurement_ref: option.Some("success_rate"),
           inputs: dict.from_list([#("percentile", value.PercentageValue(99.9))]),
           description: option.None,
+          escalations: [],
         ),
         expectations.Expectation(
           name: "second_expectation",
           measurement_ref: option.Some("success_rate"),
           inputs: dict.from_list([#("percentile", value.PercentageValue(95.0))]),
           description: option.None,
+          escalations: [],
         ),
       ],
       True,
@@ -213,12 +218,14 @@ pub fn validate_expectations_test() {
           measurement_ref: option.Some("success_rate"),
           inputs: dict.from_list([#("percentile", value.PercentageValue(99.9))]),
           description: option.None,
+          escalations: [],
         ),
         expectations.Expectation(
           name: "my_expectation",
           measurement_ref: option.Some("success_rate"),
           inputs: dict.from_list([#("percentile", value.PercentageValue(95.0))]),
           description: option.None,
+          escalations: [],
         ),
       ],
       Error(errors.LinkerDuplicateError(
@@ -246,6 +253,7 @@ pub fn validate_expectations_test() {
           measurement_ref: option.Some("nonexistent_measurement"),
           inputs: dict.from_list([#("percentile", value.PercentageValue(99.9))]),
           description: option.None,
+          escalations: [],
         ),
       ],
       False,
@@ -278,6 +286,7 @@ pub fn validate_expectations_test() {
             #("threshold", value.PercentageValue(99.9)),
           ]),
           description: option.None,
+          escalations: [],
         ),
       ],
       Error(errors.LinkerDuplicateError(
@@ -305,6 +314,7 @@ pub fn validate_expectations_test() {
           measurement_ref: option.Some("success_rate"),
           inputs: dict.new(),
           description: option.None,
+          escalations: [],
         ),
       ],
       Error(errors.LinkerValueValidationError(
@@ -335,6 +345,7 @@ pub fn validate_expectations_test() {
             #("extra", value.StringValue("bad")),
           ]),
           description: option.None,
+          escalations: [],
         ),
       ],
       Error(errors.LinkerValueValidationError(
@@ -364,6 +375,7 @@ pub fn validate_expectations_test() {
             #("percentile", value.StringValue("not a float")),
           ]),
           description: option.None,
+          escalations: [],
         ),
       ],
       Error(errors.LinkerValueValidationError(

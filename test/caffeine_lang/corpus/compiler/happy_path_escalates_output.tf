@@ -184,3 +184,31 @@ EOT
     critical = 5.6
   }
 }
+
+resource "datadog_monitor" "acme_payments_slos_checkout_availability_no_data_60m" {
+  message = <<-EOT
+No data for 60m from `sum:http.requests{env:production}`, so checkout_availability, refund_availability cannot measure anything until it recovers.
+
+@slack-payments-oncall @pagerduty-payments
+EOT
+  name = "checkout_availability, refund_availability no data"
+  no_data_timeframe = 60
+  notify_no_data = true
+  query = "sum(last_5m):sum:http.requests{env:production} < 0"
+  require_full_window = false
+  tags = [
+    "managed_by:caffeine",
+    "caffeine_version:{{VERSION}}",
+    "org:acme",
+    "team:payments",
+    "service:slos",
+    "measurement:api_availability",
+    "env:production",
+    "status:true",
+  ]
+  type = "metric alert"
+
+  monitor_thresholds {
+    critical = 0.0
+  }
+}

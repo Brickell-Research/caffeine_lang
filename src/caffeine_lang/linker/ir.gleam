@@ -45,10 +45,27 @@ pub type SloFields {
     /// — semantic checks that need the type (E10 alignment, F13 latency
     /// monotonicity) skip pairs where either side is None.
     expectation_type: Option(ast.ExpectationType),
-    /// Notification handles from an `Escalates to` clause. Non-empty means
-    /// Datadog codegen emits burn rate alert monitors for this SLO.
-    escalates_to: List(String),
+    /// Alert routing from `Escalates` lines. Datadog codegen emits burn
+    /// rate and no-data monitors from these.
+    escalations: List(Escalation),
   )
+}
+
+/// One `Escalates` line: which alerts notify `targets`.
+pub type Escalation {
+  Escalation(kind: EscalationKind, targets: List(String))
+}
+
+/// A `None` condition means the kind's default.
+pub type EscalationKind {
+  /// A bare `Escalates to`: every kind at its default.
+  AllKinds
+  Burn(condition: Option(BurnCondition))
+  Silence(longer_than_minutes: Option(Int))
+}
+
+pub type BurnCondition {
+  BurnCondition(rate: Float, window_hours: Int)
 }
 
 /// Internal representation of a parsed expectation with metadata and values.

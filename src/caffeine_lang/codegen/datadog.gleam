@@ -15,11 +15,13 @@ import caffeine_lang/types.{
 import caffeine_lang/value
 import datadog_query/filter
 import datadog_query/lint
+import gleam/bool
 import gleam/dict
 import gleam/float
 import gleam/int
 import gleam/list
 import gleam/option
+import gleam/order
 import gleam/result
 import gleam/set
 import gleam/string
@@ -161,21 +163,28 @@ pub fn generate_resources(
   irs: List(IntermediateRepresentation(Resolved)),
 ) -> Result(#(List(terraform.Resource), List(String)), CompilationError) {
   use _ <- result.try(check_resource_name_collisions(irs))
-  irs
-  |> list.try_fold(#([], []), fn(acc, ir) {
-    let #(resources, warning_lists) = acc
-    use #(resource, ir_warnings) <- result.try(ir_to_terraform_resource(ir))
-    use monitors <- result.try(burn_rate_monitors(ir, resource))
-    Ok(
-      #(list.append(list.reverse([resource, ..monitors]), resources), [
-        ir_warnings,
-        ..warning_lists
-      ]),
-    )
-  })
-  |> result.map(fn(pair) {
-    #(list.reverse(pair.0), list.flatten(list.reverse(pair.1)))
-  })
+  use #(resources, warning_lists, silence_checks) <- result.try(
+    list.try_fold(irs, #([], [], []), fn(acc, ir) {
+      let #(resources, warning_lists, silence_checks) = acc
+      use #(resource, ir_warnings) <- result.try(ir_to_terraform_resource(ir))
+      use monitors <- result.try(burn_rate_monitors(ir, resource))
+      use checks <- result.try(silence_checks_for(ir, resource))
+      Ok(#(
+        list.append(list.reverse([resource, ..monitors]), resources),
+        [ir_warnings, ..warning_lists],
+        list.append(list.reverse(checks), silence_checks),
+      ))
+    }),
+  )
+  let no_data_monitors =
+    silence_checks
+    |> list.reverse
+    |> group_silence_checks
+    |> list.map(no_data_monitor)
+  Ok(#(
+    list.append(list.reverse(resources), no_data_monitors),
+    list.flatten(list.reverse(warning_lists)),
+  ))
 }
 
 /// Distinct expectations can sanitize to the same Terraform identifier
@@ -387,52 +396,81 @@ fn description_text(
 }
 
 /// A multiwindow burn rate alert: fires when the burn rate exceeds `rate`
-/// over both `long_window` and `short_window`.
+/// over both `long_window_hours` and its 1/12 short window. `id` is the
+/// monitor resource suffix and `title` its display name.
 type BurnRateAlert {
   BurnRateAlert(
-    severity: String,
+    id: String,
+    title: String,
     rate: Float,
-    long_window: String,
-    short_window: String,
+    long_window_hours: Int,
+    targets: List(String),
   )
 }
 
 /// Datadog's recommended fast/slow burn rate alerts per SLO timeframe.
 /// See https://docs.datadoghq.com/service_level_objectives/burn_rate/
-fn burn_rate_alerts(window_in_days: Int) -> List(BurnRateAlert) {
+fn default_burn_rate_alerts(
+  window_in_days: Int,
+  targets: List(String),
+) -> List(BurnRateAlert) {
   let #(fast, slow) = case window_in_days {
     7 -> #(16.8, 5.6)
     90 -> #(21.6, 10.8)
     _ -> #(14.4, 6.0)
   }
   [
-    BurnRateAlert("fast", fast, "1h", "5m"),
-    BurnRateAlert("slow", slow, "6h", "30m"),
+    BurnRateAlert("fast_burn", "fast burn", fast, 1, targets),
+    BurnRateAlert("slow_burn", "slow burn", slow, 6, targets),
   ]
 }
 
-/// Builds the `slo alert` monitors for an IR with an `Escalates to` clause.
+fn burn_rate_alerts(
+  ir: IntermediateRepresentation(Resolved),
+) -> List(BurnRateAlert) {
+  list.flat_map(ir.slo.escalations, fn(escalation) {
+    case escalation.kind {
+      ir.AllKinds | ir.Burn(option.None) ->
+        default_burn_rate_alerts(ir.slo.window_in_days, escalation.targets)
+      ir.Burn(option.Some(c)) -> {
+        let rate = format_number(c.rate)
+        let hours = int.to_string(c.window_hours)
+        [
+          BurnRateAlert(
+            id: "burn_"
+              <> string.replace(rate, ".", "_")
+              <> "x_"
+              <> hours
+              <> "h",
+            title: "burn above " <> rate <> "x over " <> hours <> "h",
+            rate: c.rate,
+            long_window_hours: c.window_hours,
+            targets: escalation.targets,
+          ),
+        ]
+      }
+      ir.Silence(_) -> []
+    }
+  })
+}
+
+/// Builds the `slo alert` monitors for an IR's burn escalations.
 /// Monitors copy the SLO resource's tags so they stay in sync.
 fn burn_rate_monitors(
   ir: IntermediateRepresentation(Resolved),
   slo_resource: terraform.Resource,
 ) -> Result(List(terraform.Resource), CompilationError) {
-  case ir.slo.escalates_to {
+  case burn_rate_alerts(ir) {
     [] -> Ok([])
-    targets -> {
-      let alerts = burn_rate_alerts(ir.slo.window_in_days)
-      use _ <- result.try(check_burn_rates_allowed(ir, alerts))
+    alerts -> {
+      use _ <- result.try(list.try_each(alerts, check_burn_rate_allowed(ir, _)))
       use timeframe <- result.map(window_to_timeframe(ir.slo.window_in_days))
-      let tags =
-        dict.get(slo_resource.attributes, "tags")
-        |> result.unwrap(hcl.ListExpr([]))
       list.map(alerts, fn(alert) {
         burn_rate_monitor(
           ir,
           slo_resource.name,
           timeframe,
-          tags,
-          targets,
+          resource_tags(slo_resource),
           alert,
         )
       })
@@ -440,31 +478,49 @@ fn burn_rate_monitors(
   }
 }
 
-/// Datadog rejects burn rates above `1 / (1 - target)`, so low targets can't
-/// use the recommended fast burn rate.
-fn check_burn_rates_allowed(
+/// Datadog rejects burn rates above `1 / (1 - target)` (an error rate above
+/// 100%), and an alert whose rate sustained over its window spends more than
+/// the whole error budget can only fire once the SLO is already blown.
+fn check_burn_rate_allowed(
   ir: IntermediateRepresentation(Resolved),
-  alerts: List(BurnRateAlert),
+  alert: BurnRateAlert,
 ) -> Result(Nil, CompilationError) {
   let error_budget = 1.0 -. ir.slo.threshold /. 100.0
-  list.try_each(alerts, fn(alert) {
-    case alert.rate *. error_budget <=. 1.0 {
-      True -> Ok(Nil)
-      False -> {
-        let min_target = { 1.0 -. 1.0 /. alert.rate } *. 100.0
-        Error(generator_utils.resolution_error(
-          vendor: constants.vendor_datadog,
-          msg: "expectation '"
-            <> ir_to_identifier(ir)
-            <> "' - 'Escalates to' requires a target of at least "
-            <> float.to_string(float.to_precision(min_target, 2))
-            <> "% for a "
-            <> int.to_string(ir.slo.window_in_days)
-            <> "d window (Datadog caps burn rate alerts at 1 / (1 - target))",
-        ))
-      }
+  let budget_spent =
+    alert.rate
+    *. int.to_float(alert.long_window_hours)
+    /. int.to_float(ir.slo.window_in_days * 24)
+  let error = fn(msg) {
+    Error(generator_utils.resolution_error(
+      vendor: constants.vendor_datadog,
+      msg: "expectation '" <> ir_to_identifier(ir) <> "' - " <> msg,
+    ))
+  }
+  case alert.rate *. error_budget <=. 1.0, budget_spent <=. 1.0 {
+    False, _ -> {
+      let min_target = { 1.0 -. 1.0 /. alert.rate } *. 100.0
+      error(
+        "a "
+        <> alert.title
+        <> " alert requires a target of at least "
+        <> float.to_string(float.to_precision(min_target, 2))
+        <> "% for a "
+        <> int.to_string(ir.slo.window_in_days)
+        <> "d window (Datadog caps burn rate alerts at 1 / (1 - target))",
+      )
     }
-  })
+    True, False ->
+      error(
+        "a "
+        <> alert.title
+        <> " alert only fires after "
+        <> format_number(float.to_precision(budget_spent *. 100.0, 2))
+        <> "% of the "
+        <> int.to_string(ir.slo.window_in_days)
+        <> "d error budget is spent; lower the rate or shorten the window",
+      )
+    True, True -> Ok(Nil)
+  }
 }
 
 fn burn_rate_monitor(
@@ -472,14 +528,12 @@ fn burn_rate_monitor(
   slo_resource_name: String,
   timeframe: String,
   tags: hcl.Expr,
-  targets: List(String),
   alert: BurnRateAlert,
 ) -> terraform.Resource {
   let label = ir.metadata.friendly_label.value
-  let rate = case float.floor(alert.rate) == alert.rate {
-    True -> int.to_string(float.truncate(alert.rate))
-    False -> float.to_string(alert.rate)
-  }
+  let rate = format_number(alert.rate)
+  let long_window = int.to_string(alert.long_window_hours) <> "h"
+  let short_window = int.to_string(alert.long_window_hours * 5) <> "m"
   let slo_id =
     hcl.GetAttr(
       hcl.GetAttr(
@@ -496,9 +550,9 @@ fn burn_rate_monitor(
         "\").over(\""
         <> timeframe
         <> "\").long_window(\""
-        <> alert.long_window
+        <> long_window
         <> "\").short_window(\""
-        <> alert.short_window
+        <> short_window
         <> "\") > "
         <> rate,
       ),
@@ -508,22 +562,22 @@ fn burn_rate_monitor(
     <> " is burning its error budget at "
     <> rate
     <> "x the sustainable rate over the last "
-    <> alert.long_window
+    <> long_window
     <> "."
   let message =
     [
       option.Some(headline),
       description_text(ir.slo.description, ir.slo.runbook),
-      option.Some(string.join(targets, " ")),
+      option.Some(string.join(alert.targets, " ")),
     ]
     |> option.values
     |> string.join("\n\n")
 
   terraform.Resource(
     type_: "datadog_monitor",
-    name: slo_resource_name <> "_" <> alert.severity <> "_burn",
+    name: slo_resource_name <> "_" <> alert.id,
     attributes: dict.from_list([
-      #("name", hcl.StringLiteral(label <> " " <> alert.severity <> " burn")),
+      #("name", hcl.StringLiteral(label <> " " <> alert.title)),
       #("type", hcl.StringLiteral("slo alert")),
       #("query", query),
       #("message", description_text_to_expr(message)),
@@ -537,6 +591,166 @@ fn burn_rate_monitor(
     meta: hcl.empty_meta(),
     lifecycle: option.None,
   )
+}
+
+/// Silence threshold for `Escalates to` / `Escalates silence to` lines
+/// without a `when longer than` condition.
+const default_silence_minutes = 60
+
+/// One query an SLO depends on that must keep reporting, with who to notify
+/// once it has been silent for `minutes`.
+type SilenceCheck {
+  SilenceCheck(
+    query: String,
+    minutes: Int,
+    targets: List(String),
+    resource_name: String,
+    label: String,
+    tags: List(hcl.Expr),
+  )
+}
+
+/// Only the total-side queries are checked: a missing denominator (or
+/// time-slice query) leaves the SLO silently green, while a missing
+/// numerator already burns budget and a bad-events numerator is legitimately
+/// empty.
+fn silence_checks_for(
+  ir: IntermediateRepresentation(Resolved),
+  slo_resource: terraform.Resource,
+) -> Result(List(SilenceCheck), CompilationError) {
+  let silences =
+    list.filter_map(ir.slo.escalations, fn(escalation) {
+      case escalation.kind {
+        ir.AllKinds | ir.Silence(option.None) ->
+          Ok(#(default_silence_minutes, escalation.targets))
+        ir.Silence(option.Some(minutes)) -> Ok(#(minutes, escalation.targets))
+        ir.Burn(_) -> Error(Nil)
+      }
+    })
+  use <- bool.guard(silences == [], Ok([]))
+  let evaluation_expr = ir.slo.evaluation |> option.unwrap(default_evaluation)
+  use resolved <- result.map(
+    datadog_cql.resolve_slo_query_typed(evaluation_expr, ir.slo.indicators)
+    |> result.map_error(fn(err) {
+      errors.generator_slo_query_resolution_error(
+        msg: "expectation '"
+        <> ir_to_identifier(ir)
+        <> "' - failed to resolve SLO query: "
+        <> err,
+      )
+    }),
+  )
+  let queries = case resolved {
+    datadog_cql.ResolvedGoodOverTotal(_, denominator) -> [#("", denominator)]
+    datadog_cql.ResolvedTimeSlice(indicators: [only], ..) -> [#("", only.query)]
+    datadog_cql.ResolvedTimeSlice(indicators:, ..) ->
+      list.map(indicators, fn(nq) { #("_" <> nq.name, nq.query) })
+  }
+  let tags = case resource_tags(slo_resource) {
+    hcl.ListExpr(items) -> items
+    _ -> []
+  }
+  use #(minutes, targets) <- list.flat_map(silences)
+  use #(suffix, query) <- list.map(queries)
+  SilenceCheck(
+    query:,
+    minutes:,
+    targets:,
+    resource_name: generator_utils.sanitize_terraform_identifier(
+      slo_resource.name
+      <> suffix
+      <> "_no_data_"
+      <> int.to_string(minutes)
+      <> "m",
+    ),
+    label: ir.metadata.friendly_label.value,
+    tags:,
+  )
+}
+
+/// Merges checks on the same query and threshold into one monitor so a dead
+/// metric shared by several SLOs alerts once. The merged monitor takes the
+/// alphabetically first resource name (stable as SLOs are reordered), every
+/// target, and only the tags all its SLOs share.
+fn group_silence_checks(checks: List(SilenceCheck)) -> List(SilenceCheck) {
+  let #(order, groups) =
+    list.fold(checks, #([], dict.new()), fn(acc, check) {
+      let #(order, groups) = acc
+      let key = #(check.query, check.minutes)
+      case dict.get(groups, key) {
+        Error(Nil) -> #([key, ..order], dict.insert(groups, key, check))
+        Ok(group) -> #(
+          order,
+          dict.insert(
+            groups,
+            key,
+            SilenceCheck(
+              ..group,
+              targets: list.unique(list.append(group.targets, check.targets)),
+              resource_name: case
+                string.compare(check.resource_name, group.resource_name)
+              {
+                order.Lt -> check.resource_name
+                _ -> group.resource_name
+              },
+              label: group.label <> ", " <> check.label,
+              tags: list.filter(group.tags, list.contains(check.tags, _)),
+            ),
+          ),
+        )
+      }
+    })
+  order
+  |> list.reverse
+  |> list.filter_map(dict.get(groups, _))
+}
+
+/// A metric monitor whose threshold can never trip, so it only alerts via
+/// `notify_no_data`.
+fn no_data_monitor(check: SilenceCheck) -> terraform.Resource {
+  let minutes = int.to_string(check.minutes)
+  let message =
+    "No data for "
+    <> minutes
+    <> "m from `"
+    <> check.query
+    <> "`, so "
+    <> check.label
+    <> " cannot measure anything until it recovers.\n\n"
+    <> string.join(check.targets, " ")
+
+  terraform.Resource(
+    type_: "datadog_monitor",
+    name: check.resource_name,
+    attributes: dict.from_list([
+      #("name", hcl.StringLiteral(check.label <> " no data")),
+      #("type", hcl.StringLiteral("metric alert")),
+      #("query", hcl.StringLiteral("sum(last_5m):" <> check.query <> " < 0")),
+      #("message", description_text_to_expr(message)),
+      #("notify_no_data", hcl.BoolLiteral(True)),
+      #("no_data_timeframe", hcl.IntLiteral(check.minutes)),
+      #("require_full_window", hcl.BoolLiteral(False)),
+      #("tags", hcl.ListExpr(check.tags)),
+    ]),
+    blocks: [
+      hcl.simple_block("monitor_thresholds", [
+        #("critical", hcl.FloatLiteral(0.0)),
+      ]),
+    ],
+    meta: hcl.empty_meta(),
+    lifecycle: option.None,
+  )
+}
+
+fn resource_tags(resource: terraform.Resource) -> hcl.Expr {
+  dict.get(resource.attributes, "tags") |> result.unwrap(hcl.ListExpr([]))
+}
+
+fn format_number(f: Float) -> String {
+  case float.floor(f) == f {
+    True -> int.to_string(float.truncate(f))
+    False -> float.to_string(f)
+  }
 }
 
 fn description_text_to_expr(text: String) -> hcl.Expr {
